@@ -168,7 +168,7 @@ private struct ExceptionList: View {
                 HStack {
                     Text(item.name).lineLimit(1).help(item.bundleID)
                     Spacer()
-                    Button { exceptions.removeAll { $0.bundleID == item.bundleID } } label: { Image(systemName: "minus.circle") }
+                    Button { exceptions.setExcluded(false, application: item) } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless).help("Remove \(item.name)").accessibilityLabel("Remove \(item.name)")
                 }.font(.callout)
             }

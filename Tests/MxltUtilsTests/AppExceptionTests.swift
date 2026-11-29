@@ -46,4 +46,30 @@ final class AppExceptionTests: XCTestCase {
         XCTAssertFalse(quit.enabled)
         XCTAssertFalse(scroll.enabled)
     }
+
+    @MainActor
+    func testMenuCanRemoveAndRestoreExistingExceptionsByBundleID() {
+        let suite = "MxltUtilsMenuTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func makeQuit() -> QuitModel {
+            QuitModel(defaults: defaults, readAccessibility: { false }, readLoginStatus: { .notRegistered })
+        }
+        let quit = makeQuit()
+        let scroll = ScrollModel(defaults: defaults)
+        let terminal = AppException(bundleID: "COM.APPLE.TERMINAL", name: "Terminal")
+        XCTAssertTrue(quit.isExcluded(terminal.bundleID))
+        scroll.exclusions.setExcluded(true, application: terminal)
+        quit.exclusions.setExcluded(false, application: terminal)
+        XCTAssertFalse(makeQuit().isExcluded(terminal.bundleID))
+        XCTAssertTrue(ScrollModel(defaults: defaults).exclusions.contains(bundleID: terminal.bundleID))
+
+        quit.exclusions.setExcluded(true, application: terminal)
+        quit.exclusions.setExcluded(true, application: terminal)
+        scroll.exclusions.setExcluded(false, application: AppException(bundleID: "com.apple.Terminal", name: "Renamed"))
+        XCTAssertEqual(makeQuit().exclusions.filter { $0.matches(bundleID: terminal.bundleID) }, [terminal])
+        XCTAssertFalse(ScrollModel(defaults: defaults).exclusions.contains(bundleID: terminal.bundleID))
+        XCTAssertFalse(quit.enabled)
+        XCTAssertFalse(scroll.enabled)
+    }
 }

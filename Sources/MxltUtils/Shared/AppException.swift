@@ -8,6 +8,10 @@ struct AppException: Identifiable, Codable, Equatable {
     let bundleID: String
     let name: String
 
+    func matches(bundleID: String) -> Bool {
+        self.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame
+    }
+
     @MainActor
     static func choose(title: String, message: String, prompt: String? = nil) -> [Self] {
         let panel = NSOpenPanel()
@@ -32,13 +36,21 @@ struct AppException: Identifiable, Codable, Equatable {
 
 extension Array where Element == AppException {
     func contains(bundleID: String) -> Bool {
-        contains { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
+        contains { $0.matches(bundleID: bundleID) }
     }
 
     mutating func addApplications(_ applications: [AppException]) {
         let previousCount = count
         for app in applications where !contains(bundleID: app.bundleID) { append(app) }
         if count != previousCount { sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
+    }
+
+    mutating func setExcluded(_ excluded: Bool, application: AppException) {
+        if excluded {
+            addApplications([application])
+        } else {
+            removeAll { $0.matches(bundleID: application.bundleID) }
+        }
     }
 }
 

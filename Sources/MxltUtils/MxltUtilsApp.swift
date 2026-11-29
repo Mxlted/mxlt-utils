@@ -15,14 +15,18 @@ struct MxltUtilsApp: App {
             if let target = model.menuApplication {
                 Divider()
                 let app = target.exception
-                let keptRunning = target.protectedFromQuit || model.quit.isExcluded(app.bundleID)
-                Button(keptRunning ? "\(app.name) is kept running" : "Keep \(app.name) running") {
-                    model.quit.exclusions.addApplications([app])
-                }.disabled(keptRunning)
-                let scrollExcluded = model.scroll.exclusions.contains(bundleID: app.bundleID)
-                Button(scrollExcluded ? "Middle scrolling is disabled in \(app.name)" : "Disable middle scrolling in \(app.name)") {
-                    model.scroll.exclusions.addApplications([app])
-                }.disabled(scrollExcluded)
+                if target.protectedFromQuit {
+                    Text("\(app.name) is always kept running")
+                } else {
+                    Toggle("Keep \(app.name) running", isOn: Binding(
+                        get: { model.quit.isExcluded(app.bundleID) },
+                        set: { model.quit.exclusions.setExcluded($0, application: app) }
+                    ))
+                }
+                Toggle("Disable middle scrolling in \(app.name)", isOn: Binding(
+                    get: { model.scroll.exclusions.contains(bundleID: app.bundleID) },
+                    set: { model.scroll.exclusions.setExcluded($0, application: app) }
+                ))
             }
             Divider()
             Toggle("Pause all features", isOn: $model.paused)
@@ -61,10 +65,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.minSize = NSSize(width: 640, height: 530)
             panel.isReleasedWhenClosed = false
             panel.contentViewController = NSHostingController(rootView: SettingsView(model: UtilityModel.shared))
-            panel.setFrameAutosaveName("MxltUtilsSettings")
-            panel.center(); window = panel
+            Self.restoreSettingsFrame(of: panel, name: "MxltUtilsSettings")
+            window = panel
         }
         UtilityModel.shared.refresh()
         window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+    }
+
+    static func restoreSettingsFrame(of window: NSWindow, name: NSWindow.FrameAutosaveName) {
+        let restored = window.setFrameUsingName(name)
+        window.setFrameAutosaveName(name)
+        let frame = window.frame
+        let contentTop = window.contentRect(forFrameRect: frame).maxY
+        let titleBar = NSRect(x: frame.minX, y: contentTop, width: frame.width, height: frame.maxY - contentTop)
+        if !restored || !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(titleBar) }) {
+            window.center()
+        }
     }
 }
