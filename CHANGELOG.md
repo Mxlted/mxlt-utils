@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.10
 
 - Quit on Close discards window checks that finish after their Accessibility deadline.
 - During middle scrolling, Escape cancels the gesture. Subsequent Escape presses reach the foreground app while the wheel is still held, including after pausing or disabling scrolling.

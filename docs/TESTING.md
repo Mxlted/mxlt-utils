@@ -13,6 +13,12 @@ The tests use isolated preferences and pure decision logic where possible. Acces
 
 Coverage includes close eligibility and native identity, down/up movement, shortcut gating, force protections, sheets/save cancellation, remaining/replacement windows, Discord's narrow hidden-close policy, bounded AX recovery, settings/permission transitions, scroll velocity/transitions, click replay, synthetic tagging, pinned-window validation, and independent session suspension.
 
+## 0.3.10 input handling, menu exceptions, and Settings
+
+All 230 XCTest cases passed on the source used for this release. Controlled Accessibility responses exercised the 450 ms deadline before, at, and after the cutoff. Coordinator tests checked permission reads during pause, a fresh check before resuming either monitor, and an inactive session overlapping a global pause.
+
+Eight synthetic native input checks passed on a signed preview. The disposable app received a second Escape after cancellation while the middle button was held. Escape also reached it after pausing or disabling scrolling. Other checks covered click replay, scrolling, last-window quit, a remaining minimized window, and a canceled save prompt. In two separate native UI checks, a disposable Release copy added and removed both menu exceptions and restored the exact Settings window position and size after relaunch. Physical mouse and mixed-display coverage remain open.
+
 ## 0.3.9 scrolling and menu changes
 
 Coordinator tests cover failed starts, off/on recovery, permission and pause transitions, and motion settings changing between presses. Window-list fixtures cover overlays on another display, behind the target, and stacked over the anchor. A running-app check used Accessibility to select both exception actions for a disposable foreground app. Reopening the menu showed both entries disabled, and each preference list contained the fixture's bundle identifier once. Physical mouse and dual-display checks remain open.
