@@ -72,15 +72,19 @@ final class ScrollGestureTests: XCTestCase {
     func testCancellationConsumesReleaseAndDoesNotRestartFromMovement() {
         for shouldScroll in [false, true] {
             var gesture = ScrollGesture()
+            XCTAssertFalse(gesture.isActive)
             gesture.begin(at: origin, timestamp: 1)
             if shouldScroll { gesture.move(to: ScrollPoint(x: 100, y: 140)) }
+            XCTAssertTrue(gesture.isActive)
             gesture.cancel()
             gesture.cancel()
+            XCTAssertFalse(gesture.isActive)
             XCTAssertEqual(gesture.phase, .cancelled)
             XCTAssertEqual(gesture.velocity, .zero)
             XCTAssertFalse(gesture.move(to: ScrollPoint(x: 300, y: 300)))
             XCTAssertFalse(gesture.begin(at: origin, timestamp: 1.1))
             XCTAssertEqual(gesture.release(at: origin, timestamp: 1.2, targetIsValid: true), .consumed)
+            XCTAssertFalse(gesture.isActive)
             XCTAssertTrue(gesture.begin(at: origin, timestamp: 2))
         }
     }

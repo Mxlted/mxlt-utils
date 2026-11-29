@@ -30,7 +30,7 @@ The state file atomically records at most 80 lifecycle messages, window IDs, fix
 | `scroll` | none | Scroll begins outside the dead zone, continues without pointer movement, stops on return and release, and produces no middle click. |
 | `fast-scroll` | none | Far-distance scrolling delivers more than the former 8,000 pt/s limit, continues while stationary, then stops on dead-zone return/release without a click. Needs 650 points of down/right display travel. |
 | `nested-scroll` | none | The inner scroll view receives the gesture without redirecting it to the outer grid. |
-| `escape` | none | Escape stops scrolling and the eventual button release produces no click. |
+| `escape` | none | The first Escape stops scrolling. A second press reaches the fixture while the middle button is held, and release produces no click. |
 | `pin-target` | `--windows=2` | Crossing into the other fixture window never redirects scroll to it. |
 | `pause-held` | none | The public Pause control stops an active held gesture; resuming cannot revive it, and a fresh click works. |
 | `disable-held` | none | Disabling middle scrolling stops an active gesture without leaking a button half or replaying a canceled click. |
@@ -50,7 +50,7 @@ The runner releases its injected middle-button state even after a failed asserti
 
 For `pause-held`, `disable-held`, and `toggle-cycles`, open mxlt-utils Settings on **General** first. Launch the fixture with `--left-for-settings` to place it near the display's left edge, then ensure Settings does not cover its center. Start with middle scrolling enabled and global pause off. The runner reads and presses the actual Accessibility controls by their exact labels. It changes no defaults directly and uses no product test hooks. It restores the initial scrolling and pause choices, reports restoration failures, and verifies the Quit on Close setting. Keep the mouse and keyboard idle until the result prints.
 
-The held cases first require tagged scrolling to begin. They change the setting while the pointer remains away from the anchor, check that delivery stops, resume while the button is still held, and verify that a new movement does not revive the canceled gesture. They finally release and check a new short click. These checks need the real running feature to work; they cannot pass by testing a disabled utility.
+The held cases first require tagged scrolling to begin. They change the setting while the pointer remains away from the anchor, check that scroll delivery stops and that Escape reaches the fixture, then resume while the button is still held. A new movement must leave the gesture canceled. They finally release and check a new short click.
 
 ## Disposable browser fixture
 

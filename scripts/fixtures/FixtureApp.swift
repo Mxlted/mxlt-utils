@@ -28,6 +28,7 @@ private final class FixtureEvidence {
                                    "bundleID": Bundle.main.bundleIdentifier ?? "",
                                    "uptime": ProcessInfo.processInfo.systemUptime,
                                    "windows": controllers.compactMap { $0.evidence() },
+                                   "escapeDowns": (NSApp as? FixtureApplication)?.escapeDowns ?? 0,
                                    "appScroll": (NSApp as? FixtureApplication)?.scrollEvidence ?? ["subclassActive": false],
                                    "events": events]
         guard let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) else { return }
@@ -48,6 +49,7 @@ private func center(of view: NSView) -> [String: Double]? {
 /// Aggregate receipt diagnostics distinguish WindowServer delivery from view dispatch.
 @objc(MxltUtilsFixtureApplication)
 final class FixtureApplication: NSApplication {
+    private(set) var escapeDowns = 0
     private var received = 0
     private var tagged = 0
     private var expectedWindow = 0
@@ -65,6 +67,7 @@ final class FixtureApplication: NSApplication {
          "lastPoint": lastScrollPoint]
     }
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53 { escapeDowns += 1 }
         if event.type == .scrollWheel {
             received += 1
             if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == 0x4D584C54 { tagged += 1 }

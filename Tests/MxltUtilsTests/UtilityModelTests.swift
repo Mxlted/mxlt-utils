@@ -1,3 +1,4 @@
+import AppKit
 import MxltCore
 import XCTest
 @testable import MxltUtils
@@ -121,6 +122,71 @@ final class UtilityModelTests: XCTestCase {
     }
 
     @MainActor
+    func testGlobalPauseStopsPollingAndResumeChecksTrustBeforeEitherMonitorStarts() async throws {
+        var trusted = true
+        var reads = 0
+        var nextPoll: XCTestExpectation?
+        let service = TestScrollService()
+        service.canStart = true
+        let model = makeModel(service) {
+            reads += 1
+            nextPoll?.fulfill()
+            nextPoll = nil
+            return trusted
+        }
+        model.start()
+        defer { model.stop() }
+        model.scroll.enabled = true
+        XCTAssertEqual(service.starts, 1)
+        model.paused = true
+        model.quit.enabled = true
+        let atPause = reads
+        try await Task.sleep(nanoseconds: 1_100_000_000)
+        XCTAssertEqual(reads, atPause)
+        model.refresh() // Opening Settings still refreshes permission during pause.
+        XCTAssertEqual(reads, atPause + 1)
+
+        trusted = false
+        model.paused = false
+        XCTAssertEqual(model.quit.monitoringState, .permissionNeeded)
+        XCTAssertEqual(model.scroll.status, "Accessibility access needed")
+        XCTAssertEqual(service.starts, 1)
+        model.quit.enabled = false
+        trusted = true
+        let polled = expectation(description: "Permission polling resumes")
+        nextPoll = polled
+        await fulfillment(of: [polled], timeout: 3)
+        XCTAssertEqual(service.starts, 2)
+    }
+
+    @MainActor
+    func testResumeWhileSessionIsInactiveWaitsForFreshTrustAtActivation() async throws {
+        var trusted = true
+        var reads = 0
+        let service = TestScrollService()
+        service.canStart = true
+        let model = makeModel(service) { reads += 1; return trusted }
+        model.start()
+        defer { model.stop() }
+        model.scroll.enabled = true
+        model.paused = true
+        let center = NSWorkspace.shared.notificationCenter
+        center.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        trusted = false
+        let whileInactive = reads
+        model.paused = false
+        try await Task.sleep(nanoseconds: 650_000_000)
+        XCTAssertEqual(reads, whileInactive)
+        XCTAssertEqual(service.starts, 1)
+
+        center.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        XCTAssertFalse(model.sessionSuspended)
+        XCTAssertFalse(model.quit.accessibilityGranted)
+        XCTAssertEqual(model.scroll.status, "Accessibility access needed")
+        XCTAssertEqual(service.starts, 1)
+    }
+
+    @MainActor
     func testSettingsApplyOnNextPressAndExclusionsUpdateWithoutRestarting() async throws {
         let service = TestScrollService()
         service.canStart = true
@@ -150,6 +216,8 @@ final class UtilityModelTests: XCTestCase {
 
         model.scroll.exclusions = [AppException(bundleID: "example.CAD", name: "CAD")]
         XCTAssertEqual(service.currentExclusions, ["example.cad"])
+        model.scroll.exclusions.setExcluded(false, application: AppException(bundleID: "example.cad", name: "CAD"))
+        XCTAssertTrue(service.currentExclusions.isEmpty)
         XCTAssertEqual(service.starts, 1)
         XCTAssertEqual(service.stops, 0)
         XCTAssertEqual(service.immediateStops, 0)

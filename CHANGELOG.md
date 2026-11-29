@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Quit on Close discards window checks that finish after their Accessibility deadline.
+- During middle scrolling, Escape cancels the gesture. Subsequent Escape presses reach the foreground app while the wheel is still held, including after pausing or disabling scrolling.
+- Check or uncheck an editable app exception directly from the menu bar.
+- Settings reopens at its saved size and position when the title bar is reachable.
+- Global pause suspends regular Accessibility polling. Resuming features checks their current access.
+
 ## 0.3.9
 
 - Turning middle scrolling off clears its failure warning. Turning it back on checks access and retries once.

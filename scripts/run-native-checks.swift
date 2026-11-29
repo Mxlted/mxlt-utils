@@ -247,6 +247,18 @@ func run() throws -> [String: Any] {
         }
         return window
     }
+    func pressFixtureEscape() throws {
+        try validate()
+        try require(NSWorkspace.shared.frontmostApplication == app, "Fixture lost keyboard focus")
+        try key(53)
+    }
+    func expectEscapePassthrough() throws {
+        let before = number(try readState(), "escapeDowns")
+        try pressFixtureEscape()
+        try waitFor("The canceled gesture swallowed a subsequent Escape") {
+            number(try readState(), "escapeDowns") == before + 1
+        }
+    }
     func click(_ location: CGPoint) throws {
         try validate()
         try mouse(.mouseMoved, at: location, button: .left); pause(0.12)
@@ -355,14 +367,18 @@ func run() throws -> [String: Any] {
             try require(rate > 8_000, "Far-distance native scroll delivery did not exceed the old speed ceiling")
         }
         if scenario == "escape" {
-            try require(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, "Fixture lost keyboard focus")
-            try key(53)
+            try pressFixtureEscape()
         }
         else { try mouse(.otherMouseDragged, at: anchor, button: .center) }
         pause(0.25)
         let stopped = scroll(try currentWindow())
         pause(0.3)
         try require(number(scroll(try currentWindow()), "events") == number(stopped, "events"), "Scrolling continued after returning to the dead zone or Escape")
+        if scenario == "escape" {
+            try require(number(try readState(), "escapeDowns") == number(initial, "escapeDowns"),
+                        "The Escape that canceled scrolling reached the fixture")
+            try expectEscapePassthrough()
+        }
         try mouse(.otherMouseUp, at: lastPoint, button: .center); pause(0.25)
         let released = try currentWindow()
         pause(0.3)
@@ -430,6 +446,7 @@ func run() throws -> [String: Any] {
             let stopped = scroll(try currentWindow())
             pause(0.3)
             try require(number(scroll(try currentWindow()), "events") == number(stopped, "events"), "Scrolling continued while paused or disabled")
+            try expectEscapePassthrough()
             if scenario == "pause-held" { try controls.setPaused(false) } else { try controls.setScroll(true) }
             try mouse(.otherMouseDragged, at: CGPoint(x: displaced.x + 10, y: displaced.y + 10), button: .center)
             pause(0.3)

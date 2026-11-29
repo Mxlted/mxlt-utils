@@ -217,10 +217,9 @@ class MiddleScrollService {
             return false
         }
         if type == .keyDown {
-            // Inspect only Escape's virtual key while a gesture is held; never retain keyboard data.
-            if sequence != nil, event.getIntegerValueField(.keyboardEventKeycode) == 53 {
-                // A cancelled held middle sequence can coexist with a later close gesture.
-                // Its swallowed Escape must still cancel CallQuits' newer pending intent.
+            // Once cancelled, the held sequence only drains its mouse release. Later keys pass through.
+            if gesture.isActive, event.getIntegerValueField(.keyboardEventKeycode) == 53 {
+                // The passive quit monitor will not receive this intercepted Escape.
                 onAuxiliaryPress?()
                 cancel(reason: "Escape")
                 return true

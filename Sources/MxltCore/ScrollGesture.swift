@@ -65,6 +65,7 @@ public struct ScrollGesture: Sendable {
     public static let maximumClickDuration: TimeInterval = 0.5
     public static let maximumSpeed: Double = 48_000
     public private(set) var phase: Phase = .idle
+    public var isActive: Bool { phase == .pending || phase == .scrolling }
     public private(set) var anchor: ScrollPoint?
     public private(set) var velocity: ScrollVelocity = .zero
     /// Snapshot shared by motion integration and native display scheduling for this press.
@@ -93,7 +94,7 @@ public struct ScrollGesture: Sendable {
     /// dead zone, returning to it stops motion but cannot restore click replay.
     @discardableResult
     public mutating func move(to point: ScrollPoint) -> Bool {
-        guard phase == .pending || phase == .scrolling, let anchor else { return false }
+        guard isActive, let anchor else { return false }
         guard point.isFinite else {
             cancel()
             return false

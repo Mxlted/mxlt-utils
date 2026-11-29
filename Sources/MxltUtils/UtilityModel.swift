@@ -80,7 +80,14 @@ final class UtilityModel: ObservableObject {
     @Published private(set) var menuApplication: MenuApplication?
     private let defaults: UserDefaults
     @Published var paused: Bool {
-        didSet { defaults.set(paused, forKey: "paused"); reconcile() }
+        didSet {
+            guard paused != oldValue else { return }
+            defaults.set(paused, forKey: "paused")
+            if started, !paused, !sessionSuspended, quit.enabled || scroll.enabled {
+                quit.refreshPermission()
+            }
+            reconcile()
+        }
     }
     @Published private var suspension = SessionSuspension()
     var sessionSuspended: Bool { suspension.isSuspended }
@@ -204,17 +211,18 @@ final class UtilityModel: ObservableObject {
 
     private func reconcile() {
         guard started else { return }
-        if (quit.enabled || scroll.enabled) && permissionTimer == nil {
+        let suspended = paused || sessionSuspended
+        let shouldPoll = !suspended && (quit.enabled || scroll.enabled)
+        if shouldPoll && permissionTimer == nil {
             let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.quit.refreshPermission(); self?.reconcile() }
             }
             timer.tolerance = 0.05
             permissionTimer = timer
             RunLoop.main.add(timer, forMode: .common)
-        } else if !quit.enabled && !scroll.enabled {
+        } else if !shouldPoll {
             permissionTimer?.invalidate(); permissionTimer = nil
         }
-        let suspended = paused || sessionSuspended
         if quit.suspended != suspended { quit.suspended = suspended }
         let runQuit = quit.effectiveEnabled && quit.accessibilityGranted
         if runQuit && !quitStarted { quitStarted = true; quitMonitor.start() }
