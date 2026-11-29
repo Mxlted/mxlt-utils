@@ -208,16 +208,48 @@ final class AccessibilityClientTests: XCTestCase {
             windowList([target]),
             Read(target, kAXModalAttribute, error: .invalidUIElement)
         ])
-        let client = AccessibilityClient { element, attribute in
+        var now: TimeInterval = 0
+        let client = AccessibilityClient(readAttribute: { element, attribute in
             if CFEqual(element, self.target), attribute as String == kAXModalAttribute {
-                // Model a bounded AX call returning after the snapshot's original
-                // soft deadline. Recovery must not grant a fresh 450 ms budget.
-                Thread.sleep(forTimeInterval: 0.46)
+                now = 0.46
             }
             return script.read(element, attribute)
-        }
+        }, uptime: { now })
         XCTAssertFalse(client.snapshot(for: hit()).isReliable)
         script.assertConsumed()
+    }
+
+    func testFinalWindowReadMustFinishWithinTheSnapshotBudget() {
+        let reads = [windowList([other])] + clearWindow(other)
+        let initial = hit(initialWindows: [target, other])
+        let timely = snapshot(reads, initialWindows: initial.initialWindows)
+        for finish in [0.449, 0.45, 0.499] {
+            var now: TimeInterval = 0
+            let script = Script(reads)
+            let client = AccessibilityClient(readAttribute: { element, attribute in
+                let result = script.read(element, attribute)
+                if script.count == reads.count { now = finish }
+                return result
+            }, uptime: { now })
+            var session = CloseSession(behavior: .everyWindow, startedAt: 0)
+            XCTAssertEqual(session.evaluate(snapshot: timely, now: 0), .wait)
+            let final = client.snapshot(for: initial)
+            let inTime = finish < 0.45
+            XCTAssertEqual(final.isReliable, inTime)
+            XCTAssertEqual(session.evaluate(snapshot: final, now: finish), inTime ? .quit : .cancel(.unreliableSnapshot))
+            script.assertConsumed()
+        }
+    }
+
+    func testLateCannotCompleteDoesNotAuthorizeHostedDialogRetry() {
+        var now: TimeInterval = 0
+        let client = AccessibilityClient(readAttribute: { _, _ in
+            now = 0.5
+            return (.cannotComplete, nil)
+        }, uptime: { now })
+        let result = client.snapshot(for: hit())
+        XCTAssertFalse(result.isReliable)
+        XCTAssertNil(client.snapshotError)
     }
 
     func testRecoveryRejectsSiblingRemovalAdditionOrReplacement() {

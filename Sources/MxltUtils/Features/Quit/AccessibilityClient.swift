@@ -37,6 +37,7 @@ final class AccessibilityClient {
     private let readAttributes: AttributesReader
     private let findElement: ElementFinder
     private let readProcessID: ProcessReader
+    private let uptime: () -> TimeInterval
     private let system = AXUIElementCreateSystemWide()
     private var deadline: TimeInterval = 0
     private(set) var snapshotError: AXError?
@@ -56,11 +57,12 @@ final class AccessibilityClient {
     }, readProcessID: @escaping ProcessReader = { element in
         var pid: pid_t = 0
         return AXUIElementGetPid(element, &pid) == .success ? pid : nil
-    }) {
+    }, uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.readAttribute = readAttribute
         self.readAttributes = readAttributes
         self.findElement = findElement
         self.readProcessID = readProcessID
+        self.uptime = uptime
         // The system-wide element sets the default for every AX object in this process.
         AXUIElementSetMessagingTimeout(system, 0.12)
     }
@@ -96,8 +98,8 @@ final class AccessibilityClient {
                              includingTabs: Bool = false, middleClick: Bool = false,
                              includingDialogCancel: Bool = false,
                              verifiedHostedPanel: Bool = false) -> CloseControl? {
-        deadline = ProcessInfo.processInfo.systemUptime + 0.55
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = uptime()
+        deadline = now + 0.55
         guard targetPID > 1, eventTime.isFinite, eventTime >= 0, now >= eventTime,
               now - eventTime < 0.5, !middleClick || includingTabs else { return nil }
         do {
@@ -373,7 +375,7 @@ final class AccessibilityClient {
     }
 
     func captureShortcutWindow(eventTime: TimeInterval, targetPID: pid_t) -> CloseControl? {
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = uptime()
         deadline = now + 0.55
         guard targetPID > 1, eventTime.isFinite, eventTime >= 0, now >= eventTime, now - eventTime < 0.5 else { return nil }
         do {
@@ -396,7 +398,7 @@ final class AccessibilityClient {
 
     func snapshot(for hit: Hit) -> CloseSnapshot {
         snapshotError = nil
-        deadline = ProcessInfo.processInfo.systemUptime + 0.45
+        deadline = uptime() + 0.45
         do {
             var current = try windows(hit.appElement)
             var blocking = false
@@ -438,7 +440,7 @@ final class AccessibilityClient {
                 minimized = value
             }
             guard hidden == hit.application.isHidden else { throw ReadError.unexpectedValue }
-            return CloseSnapshot(
+            let snapshot = CloseSnapshot(
                 windowCount: current.count,
                 targetWindowPresent: targetPresent,
                 hasBlockingUI: blocking,
@@ -449,6 +451,8 @@ final class AccessibilityClient {
                 applicationHidden: hidden,
                 targetWindowMinimized: minimized
             )
+            try checkDeadline()
+            return snapshot
         } catch {
             if case ReadError.unavailable(let failure) = error { snapshotError = failure }
             return CloseSnapshot(windowCount: 0, targetWindowPresent: true,
@@ -456,9 +460,14 @@ final class AccessibilityClient {
         }
     }
 
+    private func checkDeadline() throws {
+        guard uptime() < deadline else { throw ReadError.exceededBudget }
+    }
+
     private func value(_ element: AXUIElement, _ attribute: String, optional: Bool = false) throws -> CFTypeRef? {
-        guard ProcessInfo.processInfo.systemUptime < deadline else { throw ReadError.exceededBudget }
+        try checkDeadline()
         let (error, value) = readAttribute(element, attribute as CFString)
+        try checkDeadline()
         if optional && (error == .attributeUnsupported || error == .noValue) { return nil }
         guard error == .success else { throw ReadError.unavailable(error) }
         return value
@@ -469,20 +478,18 @@ final class AccessibilityClient {
     }
 
     private func values(_ element: AXUIElement, _ attributes: [String]) throws -> [CFTypeRef] {
-        guard ProcessInfo.processInfo.systemUptime < deadline else { throw ReadError.exceededBudget }
+        try checkDeadline()
         let (error, result) = readAttributes(element, attributes)
+        try checkDeadline()
         // Some providers implement individual attributes only. Preserve that compatibility
         // within the same budget; never retry a timeout, invalid element or partial result.
         if error == .notImplemented {
-            let result = try attributes.map {
+            return try attributes.map {
                 guard let result = try value(element, $0) else { throw ReadError.unexpectedValue }
                 return result
             }
-            guard ProcessInfo.processInfo.systemUptime < deadline else { throw ReadError.exceededBudget }
-            return result
         }
         guard error == .success else { throw ReadError.unavailable(error) }
-        guard ProcessInfo.processInfo.systemUptime < deadline else { throw ReadError.exceededBudget }
         guard let result, result.count == attributes.count,
               result.allSatisfy({ raw in
                   CFGetTypeID(raw) != CFNullGetTypeID() &&
