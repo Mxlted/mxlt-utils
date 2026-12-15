@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.2
 
 - Enable **Auto-eject installers** in General or the menu bar to eject a read-only installer DMG after closing its last Finder window or tab. Busy disks stay mounted.
 

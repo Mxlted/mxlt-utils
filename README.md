@@ -5,7 +5,7 @@
 <h1 align="center">mxlt-utils</h1>
 
 <p align="center"><strong>Small tools. Your way.</strong></p>
-<p align="center">Quit apps when you close their last window. Hold the mouse wheel to scroll in any direction.<br>Choose the tools you want from your Mac’s menu bar.</p>
+<p align="center">Quit apps when you close their last window. Scroll by holding the mouse wheel.<br>Automatically eject installers when you close them in Finder.</p>
 
 <p align="center">
   <a href="https://github.com/Mxlted/mxlt-utils/releases"><img src="https://img.shields.io/github/v/release/Mxlted/mxlt-utils?label=release&amp;color=b74a18" alt="Latest release"></a>
@@ -16,8 +16,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.5.1/mxlt-utils-0.5.1-macos-arm64.dmg"><strong>Download for Mac</strong></a> ·
-  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.5.1/SHA256SUMS.txt">Checksums</a> ·
+  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.5.2/mxlt-utils-0.5.2-macos-arm64.dmg"><strong>Download for Mac</strong></a> ·
+  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.5.2/SHA256SUMS.txt">Checksums</a> ·
   <a href="https://github.com/Mxlted/mxlt-utils/releases">Release notes</a> ·
   <a href="https://github.com/Mxlted/mxlt-utils/issues/new/choose">Report an issue</a>
 </p>
@@ -49,7 +49,7 @@ Return to the starting point to pause. Release the button or press **Esc** to st
 
 A quick middle click goes to the window where you pressed. If that window moves, closes or gets covered before the click lands, mxlt-utils cancels the click. Regular wheel and trackpad scrolling stay unchanged.
 
-## Auto-eject installers (source builds)
+## Auto-eject installers
 
 Turn on **Auto-eject installers** in the menu bar or **Settings → General** and allow Finder access when prompted. After you close the last Finder window or tab showing the installer, mxlt-utils waits a second and ejects the disk image. Minimizing a window or browsing away keeps it mounted.
 
