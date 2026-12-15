@@ -13,6 +13,7 @@ final class UtilityModel: ObservableObject {
     let system: SystemModel
     @Published private(set) var menuApplication: MenuApplication?
     private let defaults: UserDefaults
+    private let foregroundChanges: AnyPublisher<NSRunningApplication?, Never>
     private let quitMonitor: QuitMonitoring
     private let scrollService: MiddleScrollService
     private var quitStarted = false
@@ -38,9 +39,13 @@ final class UtilityModel: ObservableObject {
     }
 
     init(defaults: UserDefaults = .standard, quit: QuitModel? = nil,
-         scrollService: MiddleScrollService? = nil, quitMonitor: QuitMonitoring? = nil) {
+         scrollService: MiddleScrollService? = nil, quitMonitor: QuitMonitoring? = nil,
+         foregroundChanges: AnyPublisher<NSRunningApplication?, Never>? = nil) {
         let preferences = quit ?? QuitModel(defaults: defaults)
         self.defaults = defaults
+        self.foregroundChanges = foregroundChanges ?? NSWorkspace.shared.publisher(
+            for: \.frontmostApplication, options: [.new]
+        ).eraseToAnyPublisher()
         self.quit = preferences
         self.system = preferences.system
         self.scroll = ScrollModel(defaults: defaults)
@@ -93,11 +98,19 @@ final class UtilityModel: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
-        NSWorkspace.shared.publisher(for: \.frontmostApplication, options: [.initial, .new])
+        menuApplication = MenuApplication(NSWorkspace.shared.frontmostApplication)
+        // didActivate can run before frontmostApplication has changed. Share
+        // the actual property updates with the menu and keep the exact process.
+        foregroundChanges
             .receive(on: DispatchQueue.main)
-            .map { MenuApplication($0) }
-            .removeDuplicates()
-            .sink { [weak self] in self?.menuApplication = $0 }
+            .sink { [weak self] app in
+                guard let self, self.started else { return }
+                let menu = MenuApplication(app)
+                if self.menuApplication != menu { self.menuApplication = menu }
+                if self.quit.monitorRunning && self.quit.additionalCloseMethods {
+                    self.quitMonitor.foregroundChanged(app)
+                }
+            }
             .store(in: &subscriptions)
         for changes in [quit.objectWillChange, scroll.objectWillChange, system.objectWillChange] {
             changes.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)

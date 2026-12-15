@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ServiceManagement
 import MxltCore
 import XCTest
@@ -40,6 +41,8 @@ private final class TestQuitService: QuitMonitoring {
     func stop() { stops += 1; model?.setMonitoringState(.paused) }
     func retry() { retries += 1; model?.setMonitoringState(startState) }
     func invalidateContext() { invalidations += 1 }
+    var foregroundUpdates: [NSRunningApplication?] = []
+    func foregroundChanged(_ app: NSRunningApplication?) { foregroundUpdates.append(app) }
     func cancelForAuxiliaryInput() { aux += 1 }
     func beginInterceptedMiddleClick(_ event: CGEvent, pin: MiddleScrollWindowSnapshot?) -> UInt64? {
         begins += 1
@@ -59,6 +62,45 @@ final class UtilityModelTests: XCTestCase {
         let monitor = monitor ?? TestQuitService()
         monitor.model = quit
         return UtilityModel(defaults: defaults, quit: quit, scrollService: service, quitMonitor: monitor)
+    }
+
+    @MainActor
+    func testSettledForegroundChangesRefreshOnlyAnActiveShortcutMonitor() async {
+        let suite = "DelayedFocus.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let quit = QuitModel(defaults: defaults, readAccessibility: { true }, readLoginStatus: { .notRegistered })
+        let monitor = TestQuitService()
+        monitor.model = quit
+        let events = PassthroughSubject<NSRunningApplication?, Never>()
+        let model = UtilityModel(defaults: defaults, quit: quit, scrollService: TestScrollService(),
+                                 quitMonitor: monitor, foregroundChanges: events.eraseToAnyPublisher())
+        model.start()
+        defer { model.stop() }
+        func settle() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        events.send(nil)
+        await settle()
+        XCTAssertTrue(monitor.foregroundUpdates.isEmpty)
+        quit.enabled = true
+        events.send(.current)
+        await settle()
+        XCTAssertEqual(monitor.foregroundUpdates, [.current])
+        events.send(nil)
+        await settle()
+        XCTAssertEqual(monitor.foregroundUpdates, [.current, nil])
+        quit.additionalCloseMethods = false
+        events.send(.current)
+        await settle()
+        quit.additionalCloseMethods = true
+        events.send(nil)
+        model.paused = true
+        await settle()
+        XCTAssertEqual(monitor.foregroundUpdates.count, 2)
+        XCTAssertEqual(monitor.starts, 1)
     }
 
     @MainActor

@@ -53,6 +53,7 @@ protocol QuitMonitoring: AnyObject {
     func stop()
     func retry()
     func invalidateContext()
+    func foregroundChanged(_ app: NSRunningApplication?)
     func cancelForAuxiliaryInput()
     func beginInterceptedMiddleClick(_ event: CGEvent, pin: MiddleScrollWindowSnapshot?) -> UInt64?
     func finishInterceptedMiddleClick(_ token: UInt64, release: CGEvent?)
@@ -150,17 +151,19 @@ final class CloseMonitor: QuitMonitoring {
                 else { self.invalidate() }
             }
         })
-        workspaceObservers.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
-                                                     object: nil, queue: .main) { [weak self] notification in
-            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            MainActor.assumeIsolated { self?.refreshShortcutCandidate(app) }
-        })
         reconfigure()
     }
 
     func retry() {
         guard started else { return }
         reconfigure()
+    }
+
+    func foregroundChanged(_ app: NSRunningApplication?) {
+        // A queued notification cannot clear a newer observation or transfer
+        // its authority to another app. The key handler checks identity again.
+        guard started, app == NSWorkspace.shared.frontmostApplication else { return }
+        refreshShortcutCandidate(app)
     }
 
     func invalidateContext() {
