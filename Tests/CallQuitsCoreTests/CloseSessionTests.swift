@@ -13,7 +13,7 @@ final class CloseSessionTests: XCTestCase {
         minimized: Bool = false
     ) -> CloseSnapshot {
         CloseSnapshot(
-            windowCount: count,
+            windowCount: count, originalIndices: Set(0..<max(0, count)),
             targetWindowPresent: target,
             hasBlockingUI: blocking,
             isReliable: reliable,
@@ -21,6 +21,18 @@ final class CloseSessionTests: XCTestCase {
             applicationHidden: hidden,
             targetWindowMinimized: minimized
         )
+    }
+
+    func testSameCountDoesNotHideAChangedSurvivorEvenAcrossRetry() {
+        let b = CloseSnapshot(windowCount: 1, originalIndices: [1], targetWindowPresent: false,
+                              hasBlockingUI: false, isReliable: true)
+        let c = CloseSnapshot(windowCount: 1, originalIndices: [2], targetWindowPresent: false,
+                              hasBlockingUI: false, isReliable: true)
+        var session = CloseSession(behavior: .everyWindow, startedAt: 0)
+        XCTAssertEqual(session.evaluate(snapshot: b, now: 0.04), .wait)
+        session.discardConfirmationInterval()
+        XCTAssertEqual(session.evaluate(snapshot: c, now: 0.26), .cancel(.windowSetChanged))
+        XCTAssertEqual(session.evaluate(snapshot: b, now: 0.5), .cancel(.windowSetChanged))
     }
 
     func testFinalWindowRequiresDisappearanceAndStableConfirmation() {

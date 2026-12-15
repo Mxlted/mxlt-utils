@@ -118,7 +118,7 @@ final class CloseShortcutTests: XCTestCase {
             XCTAssertFalse(trigger.allowsForceQuit)
             XCTAssertEqual(trigger.behavior(configured: .everyWindow), .lastWindow)
             var session = CloseSession(behavior: trigger.behavior(configured: .everyWindow), startedAt: 10)
-            let survivingWindow = CloseSnapshot(windowCount: 1, targetWindowPresent: false,
+            let survivingWindow = CloseSnapshot(windowCount: 1, originalIndices: [0], targetWindowPresent: false,
                                                  hasBlockingUI: false, isReliable: true)
             XCTAssertEqual(session.evaluate(snapshot: survivingWindow, now: 10.1), .cancel(.remainingWindows))
         }

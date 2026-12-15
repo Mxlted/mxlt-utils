@@ -440,14 +440,18 @@ final class AccessibilityClient {
                 minimized = value
             }
             guard hidden == hit.application.isHidden else { throw ReadError.unexpectedValue }
+            var indices = Set<Int>()
+            for window in current {
+                if let index = hit.initialWindows.firstIndex(where: { CFEqual($0, window) }) {
+                    guard indices.insert(index).inserted else { throw ReadError.unexpectedValue }
+                }
+            }
             let snapshot = CloseSnapshot(
-                windowCount: current.count,
+                windowCount: current.count, originalIndices: indices,
                 targetWindowPresent: targetPresent,
                 hasBlockingUI: blocking,
                 isReliable: true,
-                hasReplacementWindow: current.contains { candidate in
-                    !hit.initialWindows.contains { CFEqual($0, candidate) }
-                },
+                hasReplacementWindow: indices.count != current.count,
                 applicationHidden: hidden,
                 targetWindowMinimized: minimized
             )
@@ -519,7 +523,14 @@ final class AccessibilityClient {
 
     private func windows(_ app: AXUIElement) throws -> [AXUIElement] {
         guard let raw = try value(app, kAXWindowsAttribute) else { throw ReadError.unexpectedValue }
-        return try elements(raw)
+        let list = try elements(raw)
+        // Only AXWindows is a set. Keep child lists independent of this requirement.
+        for (index, window) in list.enumerated() {
+            guard !list.prefix(index).contains(where: { CFEqual($0, window) }) else {
+                throw ReadError.unexpectedValue
+            }
+        }
+        return list
     }
 
     private func elements(_ raw: CFTypeRef) throws -> [AXUIElement] {

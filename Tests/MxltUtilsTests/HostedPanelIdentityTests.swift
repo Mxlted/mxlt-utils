@@ -118,7 +118,7 @@ final class DialogCloseReadRecoveryTests: XCTestCase {
         var session = CloseSession(behavior: .lastWindow, startedAt: 0)
         XCTAssertEqual(session.evaluate(snapshot: empty, now: 0.1), .wait)
         session.discardConfirmationInterval()
-        let reappeared = CloseSnapshot(windowCount: 1, targetWindowPresent: true, hasBlockingUI: false, isReliable: true)
+        let reappeared = CloseSnapshot(windowCount: 1, originalIndices: [0], targetWindowPresent: true, hasBlockingUI: false, isReliable: true)
         XCTAssertEqual(session.evaluate(snapshot: reappeared, now: 0.4), .cancel(.windowSetChanged))
         session.discardConfirmationInterval()
         XCTAssertEqual(session.evaluate(snapshot: empty, now: 0.6), .cancel(.windowSetChanged))
@@ -126,7 +126,7 @@ final class DialogCloseReadRecoveryTests: XCTestCase {
         session = CloseSession(behavior: .lastWindow, startedAt: 0)
         XCTAssertEqual(session.evaluate(snapshot: empty, now: 0.1), .wait)
         session.discardConfirmationInterval()
-        let replacement = CloseSnapshot(windowCount: 1, targetWindowPresent: false, hasBlockingUI: false,
+        let replacement = CloseSnapshot(windowCount: 1, originalIndices: [0], targetWindowPresent: false, hasBlockingUI: false,
                                         isReliable: true, hasReplacementWindow: true)
         XCTAssertEqual(session.evaluate(snapshot: replacement, now: 0.4), .cancel(.replacementWindow))
     }

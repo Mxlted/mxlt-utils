@@ -74,6 +74,29 @@ final class AccessibilityClientTests: XCTestCase {
         return result
     }
 
+    func testSurvivorIdentityFromSnapshotThroughConfirmation() {
+        func read(_ windows: [AXUIElement]) -> CloseSnapshot {
+            snapshot([windowList(windows)] + windows.flatMap(clearWindow),
+                     initialWindows: [target, other, replacement])
+        }
+        for (first, second, expected) in [
+            ([other], [replacement], CloseDecision.cancel(.windowSetChanged)),
+            ([other], [other], .quit),
+            ([other, replacement], [replacement, other], .quit),
+            ([other], [target, other], .cancel(.windowSetChanged)),
+            ([other], [child], .cancel(.replacementWindow))
+        ] {
+            var session = CloseSession(behavior: .everyWindow, startedAt: 0)
+            XCTAssertEqual(session.evaluate(snapshot: read(first), now: 0.04), .wait)
+            XCTAssertEqual(session.evaluate(snapshot: read(second), now: 0.26), expected)
+            XCTAssertNotEqual(session.evaluate(snapshot: read(first), now: 0.5), .quit)
+        }
+    }
+
+    func testDuplicateWindowIdentitiesFailBeforeModalChecks() {
+        XCTAssertFalse(snapshot([windowList([other, other])], initialWindows: [target, other]).isReliable)
+    }
+
     func testDisappearedTargetRecoversFromInvalidWindowOrChildWithinOneRefresh() {
         let failures: [[Read]] = [
             [Read(target, kAXModalAttribute, error: .invalidUIElement)],
@@ -269,9 +292,7 @@ final class AccessibilityClientTests: XCTestCase {
         // Both siblings existed at click time, so replacement detection alone would
         // not reject a newly reported sibling concealed by a duplicate old identity.
         let result = snapshot([
-            windowList([target, other, other]),
-            Read(target, kAXModalAttribute, error: .invalidUIElement),
-            windowList([other, replacement])
+            windowList([target, other, other])
         ], initialWindows: [target, other, replacement])
         XCTAssertFalse(result.isReliable)
     }
@@ -408,6 +429,12 @@ final class CloseControlCaptureTests: XCTestCase {
                                          eventTime: eventTime ?? ProcessInfo.processInfo.systemUptime,
                                          targetPID: targetPID ?? self.targetPID, includingDialogCancel: includingDialogCancel)
         }
+    }
+
+    func testDuplicateInitialIdentitiesPreventCapture() {
+        let fixture = Fixture()
+        fixture.initialWindows = [fixture.target, fixture.other, fixture.other]
+        XCTAssertNil(fixture.capture())
     }
 
     func testVerifiedCloseControlPreservesWindowIdentityFrameAndAllInitialWindows() throws {

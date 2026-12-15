@@ -109,6 +109,8 @@ public struct CloseApplicationVisibility: Sendable {
 /// The caller must mark partially read snapshots unreliable and compare window identities against
 /// the click-time snapshot to detect replacement windows. Visible screen geometry is not a window count.
 public struct CloseSnapshot: Sendable {
+    /// Indices into the verified capture for this attempt, never system window IDs.
+    public let originalIndices: Set<Int>
     public let windowCount: Int
     public let targetWindowPresent: Bool
     public let hasBlockingUI: Bool
@@ -118,7 +120,7 @@ public struct CloseSnapshot: Sendable {
     public let targetWindowMinimized: Bool
 
     public init(
-        windowCount: Int,
+        windowCount: Int, originalIndices: Set<Int> = [],
         targetWindowPresent: Bool,
         hasBlockingUI: Bool,
         isReliable: Bool,
@@ -127,6 +129,7 @@ public struct CloseSnapshot: Sendable {
         targetWindowMinimized: Bool = false
     ) {
         self.windowCount = windowCount
+        self.originalIndices = originalIndices
         self.targetWindowPresent = targetWindowPresent
         self.hasBlockingUI = hasBlockingUI
         self.isReliable = isReliable
@@ -172,7 +175,7 @@ public struct CloseSession: Sendable {
     private var previousObservationAt: TimeInterval
     private var hasObservedCompletion = false
     private var confirmationStartedAt: TimeInterval?
-    private var confirmationWindowCount: Int?
+    private var confirmationWindows: Set<Int>?
     private var confirmationKind: CompletionKind?
     private var confirmationApplicationHidden: Bool?
     private var finishedReason: CloseCancellationReason?
@@ -207,6 +210,8 @@ public struct CloseSession: Sendable {
         else { return cancel(.unreliableSnapshot) }
         guard !snapshot.hasBlockingUI else { return cancel(.blockingUI) }
         guard !snapshot.hasReplacementWindow else { return cancel(.replacementWindow) }
+        guard snapshot.originalIndices.count == snapshot.windowCount,
+              snapshot.originalIndices.allSatisfy({ $0 >= 0 }) else { return cancel(.unreliableSnapshot) }
         guard !snapshot.applicationHidden || allowsApplicationHide else { return cancel(.applicationHidden) }
         previousObservationAt = now
 
@@ -230,13 +235,13 @@ public struct CloseSession: Sendable {
         guard hasObservedCompletion else {
             hasObservedCompletion = true
             confirmationStartedAt = now
-            confirmationWindowCount = snapshot.windowCount
+            confirmationWindows = snapshot.originalIndices
             confirmationKind = completionKind
             confirmationApplicationHidden = snapshot.applicationHidden
             return .wait
         }
 
-        guard snapshot.windowCount == confirmationWindowCount,
+        guard snapshot.originalIndices == confirmationWindows,
               completionKind == confirmationKind,
               snapshot.applicationHidden == confirmationApplicationHidden else {
             return cancel(.windowSetChanged)
