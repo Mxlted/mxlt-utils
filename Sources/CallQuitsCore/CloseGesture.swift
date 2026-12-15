@@ -29,8 +29,9 @@ public struct CloseShortcutIntent: Sendable {
     public private(set) var requestedAt: TimeInterval?
     private let processID: Int32
 
-    public init?(processID: Int32, startedAt: TimeInterval) {
-        guard processID > 1, startedAt.isFinite, startedAt >= 0 else { return nil }
+    public init?(processID: Int32, startedAt: TimeInterval, observedAt: TimeInterval) {
+        guard processID > 1, startedAt.isFinite, observedAt.isFinite,
+              observedAt >= 0, observedAt <= startedAt else { return nil }
         self.processID = processID
         self.startedAt = startedAt
     }

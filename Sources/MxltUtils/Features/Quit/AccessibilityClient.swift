@@ -398,17 +398,26 @@ final class AccessibilityClient {
         } catch { return nil }
     }
 
-    /// A still-present candidate must remain focused. If the shortcut already
-    /// removed it, only a completely empty list can proceed to confirmation.
-    func shortcutStillMatches(_ hit: Hit) -> Bool {
+    enum ShortcutMatch: Sendable {
+        case focused, missing, invalid
+
+        func permitsConfirmation(observedDestruction: Bool) -> Bool {
+            self == .focused || (self == .missing && observedDestruction)
+        }
+    }
+
+    /// An empty list alone cannot distinguish a fast closing window from a stale
+    /// candidate. Only its already-installed destruction observer can fill that gap.
+    func shortcutMatch(_ hit: Hit) -> ShortcutMatch {
         deadline = uptime() + 0.45
         do {
             let current = try windows(hit.appElement)
-            if current.isEmpty { return hit.initialWindows.count == 1 }
+            if current.isEmpty { return hit.initialWindows.count == 1 ? .missing : .invalid }
             guard current.contains(where: { CFEqual($0, hit.window) }),
-                  let focused = try element(hit.appElement, kAXFocusedWindowAttribute) else { return false }
-            return CFEqual(focused, hit.window)
-        } catch { return false }
+                  let focused = try element(hit.appElement, kAXFocusedWindowAttribute),
+                  CFEqual(focused, hit.window) else { return .invalid }
+            return .focused
+        } catch { return .invalid }
     }
 
     func snapshot(for hit: Hit) -> CloseSnapshot {

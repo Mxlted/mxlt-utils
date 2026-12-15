@@ -127,7 +127,7 @@ final class CloseShortcutTests: XCTestCase {
     }
 
     func testShortcutPreflightPinsRecipientExpiryAndOneRequest() throws {
-        var intent = try XCTUnwrap(CloseShortcutIntent(processID: 42, startedAt: 10))
+        var intent = try XCTUnwrap(CloseShortcutIntent(processID: 42, startedAt: 10, observedAt: 2))
         XCTAssertFalse(intent.isReady(at: 10.1), "Command alone never requests quit")
         XCTAssertFalse(intent.request(processID: 43, at: 10.1))
         XCTAssertFalse(intent.request(processID: 42, at: 9))
@@ -139,7 +139,11 @@ final class CloseShortcutTests: XCTestCase {
         XCTAssertTrue(intent.isReady(at: 10.21))
         XCTAssertFalse(intent.isReady(at: 11.01), "a stalled capture cannot use an old command")
         XCTAssertFalse(intent.isReady(at: .infinity))
-        XCTAssertNil(CloseShortcutIntent(processID: 0, startedAt: 10))
-        XCTAssertNil(CloseShortcutIntent(processID: 42, startedAt: .nan))
+        for observed in [10.01, .infinity, .nan, -1] {
+            XCTAssertNil(CloseShortcutIntent(processID: 42, startedAt: 10, observedAt: observed),
+                         "A delayed activation or invalid observer timestamp cannot prove pre-key focus")
+        }
+        XCTAssertNil(CloseShortcutIntent(processID: 0, startedAt: 10, observedAt: 10))
+        XCTAssertNil(CloseShortcutIntent(processID: 42, startedAt: .nan, observedAt: 0))
     }
 }

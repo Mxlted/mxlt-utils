@@ -115,18 +115,18 @@ final class CloseWorker: @unchecked Sendable {
     /// A key press can consume only the exact pre-key observation. Never retarget
     /// an already handled shortcut to whatever window happens to be focused later.
     func takeCandidate(_ token: UInt64, generation: UInt64,
-                       completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+                       completion: @escaping @MainActor @Sendable (AccessibilityClient.ShortcutMatch) -> Void) {
         queue.async {
             guard self.current(generation) else { return }
             guard let candidate = self.candidate, candidate.token == token else {
-                DispatchQueue.main.async { completion(false) }
+                DispatchQueue.main.async { if self.current(generation) { completion(.invalid) } }
                 return
             }
             self.candidate = nil
-            let valid = self.client.shortcutStillMatches(candidate.hit)
+            let match = self.client.shortcutMatch(candidate.hit)
             guard self.current(generation) else { return }
-            if valid { self.active = candidate.hit }
-            DispatchQueue.main.async { if self.current(generation) { completion(valid) } }
+            if match != .invalid { self.active = candidate.hit }
+            DispatchQueue.main.async { if self.current(generation) { completion(match) } }
         }
     }
 

@@ -109,11 +109,12 @@ final class CloseMonitor: QuitMonitoring {
     }
     private var tapRecovery = TapRecovery()
     private var shortcutIntent: CloseShortcutIntent?
-    private var shortcutHit: CloseProof?
+    private var shortcutHit: (proof: CloseProof, match: AccessibilityClient.ShortcutMatch)?
+    private var shortcutDestroyed = false
     private var shortcutReadyToCheck = false
     private var shortcutConfirmationStarted = false
     private var candidateGeneration: UInt64 = 0
-    private var shortcutCandidate: (hit: CloseProof, observation: CloseWindowObservation, processID: pid_t, bundleIdentifier: String?)?
+    private var shortcutCandidate: (value: CloseWorker.Candidate, observedAt: TimeInterval)?
 
     init(model: QuitModel, worker: CloseWorker? = nil, timing: InputTiming = InputTiming(),
          readPID: @escaping (NSRunningApplication) -> pid_t = { $0.processIdentifier },
@@ -277,6 +278,7 @@ final class CloseMonitor: QuitMonitoring {
         attempt = nil
         shortcutIntent = nil
         shortcutHit = nil
+        shortcutDestroyed = false
         shortcutReadyToCheck = false
         shortcutConfirmationStarted = false
         worker.cancel(generation: generation)
@@ -326,7 +328,7 @@ final class CloseMonitor: QuitMonitoring {
 
     private func clearShortcutCandidate() {
         candidateGeneration &+= 1
-        shortcutCandidate?.observation.stop()
+        shortcutCandidate?.value.observation.stop()
         shortcutCandidate = nil
         worker.cancelCandidate(generation: candidateGeneration)
     }
@@ -343,8 +345,8 @@ final class CloseMonitor: QuitMonitoring {
             guard let self, token == self.candidateGeneration else { return }
             guard let candidate, self.isEligible(app), app == candidate.hit.application,
                   NSWorkspace.shared.frontmostApplication == app else { return }
-            self.shortcutCandidate = candidate
             candidate.observation.start()
+            self.shortcutCandidate = (candidate, self.timing.now())
         }
     }
 
@@ -365,12 +367,13 @@ final class CloseMonitor: QuitMonitoring {
               let identity = EventIdentity(nativeProcessID: event.getIntegerValueField(.eventTargetUnixProcessID),
                                            eventWindowID: 0, windowOwnerProcessID: nil) else { interruptPendingClose(); return }
         let timestamp = TimeInterval(event.timestamp) / 1_000_000_000
-        guard let candidate = shortcutCandidate, candidate.processID == identity.processID,
+        guard let (candidate, observedAt) = shortcutCandidate, candidate.processID == identity.processID,
               candidate.hit.application.processIdentifier == candidate.processID,
               candidate.hit.application.bundleIdentifier == candidate.bundleIdentifier,
               let app = applicationForPID(identity.processID),
               candidate.hit.application == app, app == NSWorkspace.shared.frontmostApplication,
-              isEligible(app), var intent = CloseShortcutIntent(processID: identity.processID, startedAt: timestamp),
+              isEligible(app, checkTrust: false),
+              var intent = CloseShortcutIntent(processID: identity.processID, startedAt: timestamp, observedAt: observedAt),
               intent.request(processID: identity.processID, at: timestamp), intent.isReady(at: timing.now()) else {
             // Without a pre-key target, capturing later could select a newly focused window.
             clearShortcutCandidate()
@@ -391,10 +394,10 @@ final class CloseMonitor: QuitMonitoring {
         }
         observeShortcutDestruction(candidate.observation, token: token)
         expireAttempt(token, deadline: deadline)
-        worker.takeCandidate(candidateGeneration, generation: token) { [weak self] valid in
+        worker.takeCandidate(candidateGeneration, generation: token) { [weak self] match in
             guard let self, token == self.generation else { return }
-            guard valid else { self.invalidate(); return }
-            self.shortcutHit = candidate.hit
+            guard match != .invalid else { self.invalidate(); return }
+            self.shortcutHit = (candidate.hit, match)
             self.completeShortcutIfReady()
         }
     }
@@ -407,7 +410,8 @@ final class CloseMonitor: QuitMonitoring {
     }
 
     private func completeShortcutIfReady() {
-        guard let hit = shortcutHit, let requestedAt = shortcutIntent?.requestedAt, !shortcutConfirmationStarted else { return }
+        guard let (hit, match) = shortcutHit, let requestedAt = shortcutIntent?.requestedAt,
+              !shortcutConfirmationStarted, match.permitsConfirmation(observedDestruction: shortcutDestroyed) else { return }
         guard matchesAttemptApplication(hit.application), isEligible(hit.application) else { invalidate(); return }
         if verifiedCloseApplication == nil {
             guard shortcutIntent?.isReady(at: timing.now()) == true else { invalidate(); return }
@@ -429,6 +433,7 @@ final class CloseMonitor: QuitMonitoring {
     private func observeShortcutDestruction(_ observation: CloseWindowObservation, token: UInt64) {
         observation.onWindowDestroyed = { [weak self] in
             guard let self, token == self.generation else { return }
+            self.shortcutDestroyed = true
             self.shortcutReadyToCheck = true
             self.completeShortcutIfReady()
         }
