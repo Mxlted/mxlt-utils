@@ -1,8 +1,18 @@
 #!/bin/bash
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$ROOT/build/mxlt-utils Fixture.app"
-mkdir -p "$ROOT/.build/ModuleCache" "$APP/Contents/MacOS"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+APP="${FIXTURE_BUNDLE_PATH:-$ROOT/build/mxlt-utils Fixture.app}"
+SIGN_IDENTITY=-
+mkdir -p "$ROOT/.build/ModuleCache" "$ROOT/build"
+GUARD="$ROOT/scripts/bundle-guard.py"
+DEST="$APP"
+CHECK=("$DEST" MxltUtilsFixture com.mxlted.mxlt-utils.fixture "$SIGN_IDENTITY")
+EXPECTED="$("$GUARD" inspect "${CHECK[@]}")"
+WORK="$(mktemp -d "$(dirname "$DEST")/.bundle.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+umask 022
+APP="$WORK/$(basename "$DEST")"
+mkdir -p "$APP/Contents/MacOS"
 xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macosx14.0" \
   -module-cache-path "$ROOT/.build/ModuleCache" -framework AppKit \
   "$ROOT/scripts/fixtures/FixtureApp.swift" -o "$APP/Contents/MacOS/MxltUtilsFixture"
@@ -20,6 +30,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>NSPrincipalClass</key><string>MxltUtilsFixtureApplication</string>
 </dict></plist>
 PLIST
+chmod 755 "$APP/Contents/MacOS/MxltUtilsFixture"
+"$GUARD" modes - "$APP" MxltUtilsFixture
 codesign --force --sign - "$APP"
+"$GUARD" publish "${CHECK[@]}" "$EXPECTED" "$APP"
+APP="$DEST"
 echo "Built $APP"
 echo "Launch when ready: open \"$APP\""

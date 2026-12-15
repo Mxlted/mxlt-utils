@@ -54,15 +54,32 @@ fi
 codesign --verify --deep --strict "$APP"
 xcrun stapler validate "$APP"
 WORK_DIR="$(mktemp -d "$OUTPUT_PARENT/.dmg-package.XXXXXX")"
-trap 'rm -rf "$WORK_DIR"' EXIT
+MOUNT="$WORK_DIR/mount"
+mounted=false
+cleanup() {
+  if "$mounted"; then hdiutil detach "$MOUNT" || return 1; fi
+  rm -rf "$WORK_DIR"
+}
+trap cleanup EXIT
+mkdir "$MOUNT"
 mkdir "$WORK_DIR/contents"
+chmod 0755 "$WORK_DIR/contents"
 ditto "$APP" "$WORK_DIR/contents/mxlt-utils.app"
 ln -s /Applications "$WORK_DIR/contents/Applications"
 codesign --verify --deep --strict "$WORK_DIR/contents/mxlt-utils.app"
 xcrun stapler validate "$WORK_DIR/contents/mxlt-utils.app"
 
+"$ROOT/scripts/bundle-guard.py" modes "$WORK_DIR/contents" "$WORK_DIR/contents/mxlt-utils.app" MxltUtils
 hdiutil create -volname mxlt-utils -fs HFS+ -format UDZO \
   -srcfolder "$WORK_DIR/contents" "$WORK_DIR/mxlt-utils.dmg"
+hdiutil attach -readonly -owners on -nobrowse -mountpoint "$MOUNT" "$WORK_DIR/mxlt-utils.dmg"
+mounted=true
+"$ROOT/scripts/bundle-guard.py" modes "$MOUNT" "$MOUNT/mxlt-utils.app" MxltUtils
+test "$(readlink "$MOUNT/Applications")" = /Applications
+codesign --verify --deep --strict "$MOUNT/mxlt-utils.app"
+xcrun stapler validate "$MOUNT/mxlt-utils.app"
+hdiutil detach "$MOUNT"
+mounted=false
 codesign --sign "$SIGN_IDENTITY" --timestamp "$WORK_DIR/mxlt-utils.dmg"
 codesign --verify --strict "$WORK_DIR/mxlt-utils.dmg"
 hdiutil verify "$WORK_DIR/mxlt-utils.dmg"
