@@ -28,7 +28,7 @@ The scroll feature must explicitly cancel pending close intent when it consumes 
 
 mxlt-utils has its own application shell, visual identity, settings, feature lifecycle, and middle-button scrolling implementation. The scroll policy, velocity smoothing, and native event adapter are implemented in this repository using public macOS APIs, without importing another utility's code or assets.
 
-The two features are independently enabled and retain their settings when disabled. CallQuits supplies the verified-close behavior described above. Middle scrolling adds held-button scrolling with target validation, short-click preservation, and immediate cancellation. Ordinary wheel and trackpad input remain unchanged.
+The features are independently enabled and retain their settings when disabled. CallQuits supplies the verified-close behavior described above. Middle scrolling adds held-button scrolling with target validation, short-click preservation, and immediate cancellation. Ordinary wheel and trackpad input remain unchanged. Auto-eject installers is an original implementation using Finder's scripting dictionary, Disk Arbitration, IOKit and the macOS disk utilities.
 
 ## Accessibility entry deletion research
 

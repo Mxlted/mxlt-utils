@@ -1,10 +1,10 @@
 # Architecture
 
-The Swift package has three production targets. `CallQuitsCore` contains close eligibility, event identity and confirmation policy retained from CallQuits. `MxltCore` contains deterministic scroll, suspension and Settings placement decisions. `MxltUtils` owns the SwiftUI and AppKit interface, preferences and native adapters.
+The Swift package has three production targets. `CallQuitsCore` contains close eligibility, event identity and confirmation policy retained from CallQuits. `MxltCore` contains deterministic scroll, installer ejection, suspension and Settings placement decisions. `MxltUtils` owns the SwiftUI and AppKit interface, preferences and native adapters.
 
 ## State and recovery
 
-`UtilityModel` coordinates both feature switches, persistent pause, separate sleep, display sleep and session suspension reasons, and Space or screen changes. It reconciles desired and actual monitoring state. The half-second trust timer runs in common run-loop modes while a feature needs access and the session is active. The last resume reads fresh trust. Pause and session loss stop active work. Ordinary disable can leave a temporary release drain. Trust loss and shutdown detach immediately.
+`UtilityModel` coordinates all feature switches, persistent pause, separate sleep, display sleep and session suspension reasons, and Space or screen changes. It reconciles desired and actual monitoring state. The half-second trust timer runs in common run-loop modes while an input feature needs Accessibility access and the session is active. The last resume reads fresh trust. Pause and session loss stop active work. Ordinary disable can leave a temporary release drain. Trust loss and shutdown detach immediately.
 
 `SystemModel` owns shared access, login status and up to 80 in-memory Activity entries. `Shared/SystemServices.swift` performs native permission and login operations. Refreshing status never requests a grant or registers a login item. **Check again** refreshes access. **Retry monitoring** checks access and restarts failed features only. The menu and Settings show the same per-feature state. The actions for a named foreground app use one snapshot, with its bundle ID shown for ambiguous names.
 
@@ -38,8 +38,18 @@ The system-hosted chooser sends native input to AppKit's Open and Save Panel ser
 
 The filtering tap owns `InputTapPermissionWatchdog`, which checks trust and fresh filtering capability on a separate serial queue every 250 ms while the tap exists, including idle and cleanup-only periods. `InputTapPermissionProbe` checks a keyboard-only filtering mask because deleting an enabled Accessibility row can leave trust true. The probe is immediately disabled/invalidated without a run-loop source. Failed capability detaches the existing Mach port before asking the main thread to clear gesture/UI state. Callbacks fail open after watchdog invalidation. Timeout recovery uses that same queue for a fresh check, then verifies the original watcher identity and enabled state before re-enabling. Re-enable and posting operations serialize with detachment; an invalidated watchdog cannot resume or affect a replacement. Startup/retry also requires fresh capability, and Settings reports unavailable input access even when the trust flag is stale. Permission loss and app termination bypass the ordinary button-release drain entirely. Generated event sources explicitly permit mouse, keyboard and system events with a zero suppression interval. Polling intervals are requested cadences, not measured or guaranteed revocation-response latency.
 
+## Auto-eject installers
+
+`AutoEjectModel` owns the independent `eject.enabled` preference. Only an explicit enable or **Allow Finder access** can request [Automation permission](https://developer.apple.com/documentation/coreservices/3025784-aedeterminepermissiontoautomatet). The feature uses no input tap or Accessibility grant. Pausing, disabling, suspending or stopping the app cancels the worker and discards all close evidence.
+
+`InstallerMonitor` scans at startup and on volume or Finder changes. It filters the system's `hdiutil info -plist` inventory to the current user's read-only DMGs with one mounted volume in `/Volumes` and a top-level app, pkg or mpkg. Disk Arbitration verifies a read-only ejectable disk image at the same path and BSD device. The I/O Registry media ID distinguishes successive attachments, even when the name and device are reused.
+
+Only while a candidate is mounted, read-only Apple events ask Finder for window IDs and disk URLs twice a second. The ID order must agree before and after reading the URLs. A failed sample gets one fresh read, then invalidates prior evidence. `InstallerEjection` requires an observed open window or tab, disappearance of its ID and a second of stable absence. Changing the same window's target cancels the attempt. A Finder restart also clears the evidence.
+
+The worker waits for apps running from the volume and, for packages, macOS Installer. It rechecks the mount, Finder, running apps and media identity before requesting a normal `diskutil eject`. If macOS refuses, it records a generic Activity entry and needs a new close to try again. Disk and window names are never logged.
+
 ## Adding a feature
 
-Add a small settings model and a native service with explicit, idempotent start/stop/cancel. Put deterministic decisions in `MxltCore` only when they need independent testing. Give the feature a settings section and menu switch, then add its lifecycle to `UtilityModel`. Reuse permission/login helpers where applicable. Test cleanup, permission loss, and interaction with existing features. A third feature does not need a registry, dynamic loading, or a plugin protocol.
+Add a small settings model and a native service with explicit, idempotent start/stop/cancel. Put deterministic decisions in `MxltCore` only when they need independent testing. Give the feature a settings section and menu switch, then add its lifecycle to `UtilityModel`. Reuse permission/login helpers where applicable. Test cleanup, permission loss, and interaction with existing features.
 
 Public API references: [CGEvent](https://developer.apple.com/documentation/coregraphics/cgevent), [Accessibility](https://developer.apple.com/documentation/applicationservices/axuielement), and [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice). SMAppService keeps launch-at-login tied to the installed app identity without a bundled helper or user launch-agent edits.

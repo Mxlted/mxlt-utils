@@ -47,7 +47,7 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 chmod 755 "$APP/Contents/MacOS/MxltUtils"
 "$GUARD" modes - "$APP" MxltUtils
-SIGN_FLAGS=(--force --sign "$SIGN_IDENTITY" --options runtime)
+SIGN_FLAGS=(--force --sign "$SIGN_IDENTITY" --options runtime --entitlements "$ROOT/Resources/MxltUtils.entitlements")
 if [[ "$SIGN_IDENTITY" != "-" ]]; then
   SIGN_FLAGS+=(--timestamp)
 fi

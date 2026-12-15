@@ -10,6 +10,7 @@ final class UtilityModel: ObservableObject {
     static let shared = UtilityModel()
     let quit: QuitModel
     let scroll: ScrollModel
+    let eject: AutoEjectModel
     let system: SystemModel
     @Published private(set) var menuApplication: MenuApplication?
     private let defaults: UserDefaults
@@ -40,6 +41,7 @@ final class UtilityModel: ObservableObject {
 
     init(defaults: UserDefaults = .standard, quit: QuitModel? = nil,
          scrollService: MiddleScrollService? = nil, quitMonitor: QuitMonitoring? = nil,
+         ejectChecks: InstallerMonitor.System = .init(),
          foregroundChanges: AnyPublisher<NSRunningApplication?, Never>? = nil) {
         let preferences = quit ?? QuitModel(defaults: defaults)
         self.defaults = defaults
@@ -49,6 +51,7 @@ final class UtilityModel: ObservableObject {
         self.quit = preferences
         self.system = preferences.system
         self.scroll = ScrollModel(defaults: defaults)
+        self.eject = AutoEjectModel(defaults: defaults, system: preferences.system, checks: ejectChecks)
         self.scrollService = scrollService ?? MiddleScrollService()
         self.quitMonitor = quitMonitor ?? CloseMonitor(model: preferences)
         self.paused = defaults.storedFlag("paused")
@@ -74,7 +77,7 @@ final class UtilityModel: ObservableObject {
     }
     enum Status: Equatable {
         case paused, inactive, idle, reviewQuit, reviewScroll, accessNeeded, inputUnavailable
-        case bothStopped, quitStopped, scrollStopped, starting, ready
+        case bothStopped, quitStopped, scrollStopped, finderAccess, ejectUnavailable, starting, ready
 
         var message: String {
             switch self {
@@ -85,9 +88,11 @@ final class UtilityModel: ObservableObject {
             case .reviewScroll: "Review middle scrolling exceptions"
             case .accessNeeded: "Accessibility access needed"
             case .inputUnavailable: "Middle scrolling needs input access"
-            case .bothStopped: "Both monitors stopped"
+            case .bothStopped: "Quit on Close and middle scrolling stopped"
             case .quitStopped: "Quit on Close stopped"
             case .scrollStopped: "Middle scrolling stopped"
+            case .finderAccess: "Auto-eject needs Finder access"
+            case .ejectUnavailable: "Auto-eject unavailable"
             case .starting: "Starting…"
             case .ready: "Ready"
             }
@@ -99,7 +104,7 @@ final class UtilityModel: ObservableObject {
     var state: Status {
         if paused { return .paused }
         if sessionSuspended { return .inactive }
-        if !quit.enabled && !scroll.enabled { return .idle }
+        if !quit.enabled && !scroll.enabled && !eject.enabled { return .idle }
         if quit.enabled && quit.needsExceptionReview { return .reviewQuit }
         if scroll.enabled && scroll.needsExceptionReview { return .reviewScroll }
         if accessNeeded { return .accessNeeded }
@@ -107,7 +112,10 @@ final class UtilityModel: ObservableObject {
         if quit.canRetryMonitoring && scrollMonitoring == .failed { return .bothStopped }
         if quit.canRetryMonitoring { return .quitStopped }
         if scrollMonitoring == .failed { return .scrollStopped }
-        if !started || (wantsQuit && !quit.monitorRunning) || (wantsScroll && scrollMonitoring != .running) {
+        if eject.access == .unavailable { return .ejectUnavailable }
+        if eject.needsAttention { return .finderAccess }
+        if !started || (wantsQuit && !quit.monitorRunning) || (wantsScroll && scrollMonitoring != .running)
+            || (eject.enabled && eject.access == nil) {
             return .starting
         }
         return .ready
@@ -137,7 +145,7 @@ final class UtilityModel: ObservableObject {
                 }
             }
             .store(in: &subscriptions)
-        for changes in [quit.objectWillChange, scroll.objectWillChange, system.objectWillChange] {
+        for changes in [quit.objectWillChange, scroll.objectWillChange, eject.objectWillChange, system.objectWillChange] {
             changes.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         }
         system.onPermissionChange = { [weak self] in self?.reconcile() }
@@ -227,6 +235,7 @@ final class UtilityModel: ObservableObject {
     func refresh() {
         system.refreshPermission()
         system.refreshLoginStatus()
+        if eject.needsAttention { eject.scan() }
         reconcile()
     }
 
@@ -256,6 +265,7 @@ final class UtilityModel: ObservableObject {
     private func reconcile() {
         guard started else { return }
         pollIfNeeded(!suspended && (wantsQuit || wantsScroll))
+        eject.setActive(!suspended)
         if quit.suspended != suspended {
             applyingSuspension = true
             quit.suspended = suspended
@@ -329,6 +339,7 @@ final class UtilityModel: ObservableObject {
     func stop() {
         guard started else { return }
         started = false
+        eject.setActive(false)
         scrollSession &+= 1
         if quitStarted { quitMonitor.stop(); quitStarted = false }
         if scrollMonitoring != .stopped || scrollService.hasTap { scrollService.stopImmediately() }

@@ -129,8 +129,9 @@ extension UtilityModel.Status {
         case .inactive: "moon.fill"
         case .starting: "clock"
         case .idle: "power"
-        case .accessNeeded, .inputUnavailable: "hand.raised.fill"
-        case .reviewQuit, .reviewScroll, .quitStopped, .scrollStopped, .bothStopped: "exclamationmark.triangle.fill"
+        case .accessNeeded, .inputUnavailable, .finderAccess: "hand.raised.fill"
+        case .reviewQuit, .reviewScroll, .quitStopped, .scrollStopped, .bothStopped, .ejectUnavailable:
+            "exclamationmark.triangle.fill"
         }
     }
     var tint: Color {
@@ -144,7 +145,8 @@ extension UtilityModel.Status {
         switch self {
         case .reviewQuit: .quit
         case .reviewScroll: .scroll
-        case .accessNeeded, .inputUnavailable, .bothStopped, .quitStopped, .scrollStopped: .general
+        case .accessNeeded, .inputUnavailable, .bothStopped, .quitStopped, .scrollStopped,
+             .finderAccess, .ejectUnavailable: .general
         default: nil
         }
     }

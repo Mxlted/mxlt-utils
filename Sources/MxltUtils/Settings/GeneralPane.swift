@@ -37,6 +37,8 @@ struct GeneralPane: View {
                 RowSeparator(inset: 120)
                 feature(.scroll, detail: "Hold the mouse wheel and move to scroll in any direction.",
                         status: scroll.status, review: scroll.needsExceptionReview, isOn: $scroll.enabled)
+                RowSeparator(inset: 120)
+                AutoEjectRow(model: model.eject)
             }
         }
         VStack(alignment: .leading, spacing: 9) {
@@ -69,7 +71,7 @@ struct GeneralPane: View {
         HStack(spacing: 16) {
             Button { selection = section } label: {
                 HStack(spacing: 14) {
-                    FeatureArtwork(section: section).frame(width: 94, height: 74)
+                    FeatureArtwork(section: section).frame(width: 94, height: 62)
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 6) {
                             Text(section.rawValue).font(.system(size: 16, weight: .semibold))
@@ -86,7 +88,7 @@ struct GeneralPane: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(.vertical, 12)
+                .padding(.vertical, 8)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -105,6 +107,51 @@ struct GeneralPane: View {
     }
 }
 
+private struct AutoEjectRow: View {
+    @ObservedObject var model: AutoEjectModel
+
+    var body: some View {
+        HStack(spacing: 14) {
+            InstallerArtwork().frame(width: 94, height: 62)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Auto-eject installers").font(.system(size: 16, weight: .semibold))
+                Text("Eject a DMG when its last Finder window or tab closes.")
+                    .foregroundStyle(Color.detail)
+                if model.needsAttention {
+                    Text(model.access == .unavailable ? "Couldn’t check Finder or mounted images."
+                         : "Allow Finder access in Privacy & Security → Automation.")
+                        .foregroundStyle(Color.copperText).font(.callout)
+                    HStack { FinderAccessActions(model: model) }
+                        .controlSize(.small).tint(Color.copperText)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle("Auto-eject installers", isOn: $model.enabled)
+                .labelsHidden().toggleStyle(.switch)
+                .accessibilityLabel("Auto-eject installers")
+                .accessibilityHint("Eject an installer disk image after its last Finder window or tab closes.")
+                .accessibilityIdentifier("settings.eject.enabled")
+        }
+        .padding(.vertical, 8).padding(.leading, 12).padding(.trailing, 16)
+    }
+}
+
+struct FinderAccessActions: View {
+    @ObservedObject var model: AutoEjectModel
+
+    var body: some View {
+        if model.access == .needsConsent {
+            Button("Allow Finder access…") { model.scan(requestAccess: true) }
+        } else {
+            if model.access == .denied {
+                Button("Open Automation Settings…") { model.openAutomationSettings() }
+            }
+            Button("Retry auto-eject") { model.scan() }
+        }
+    }
+}
+
 struct AccessRow: View {
     @ObservedObject var model: UtilityModel
 
@@ -118,7 +165,7 @@ struct AccessRow: View {
         if model.canRetry { return "Monitoring stopped. Retry to restart the affected features." }
         return model.system.accessibilityGranted
             ? "Window and mouse checks stay on this Mac."
-            : "Only needed when a feature is on. All input stays on this Mac."
+            : "Used by Quit on Close and Middle scrolling."
     }
 
     var body: some View {

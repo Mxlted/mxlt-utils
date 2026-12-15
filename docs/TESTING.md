@@ -34,6 +34,14 @@ git diff --check
 git diff --cached --check
 ```
 
+## Auto-eject installers (source builds)
+
+Run `swift test --filter Installer` for close timing, simultaneous images, mount identity, Finder read failures, cancellation and permission recovery. These tests use temporary directories, isolated defaults and simulated disk and Finder operations. They never eject a real volume.
+
+For a live check, use disposable single-volume, read-only DMGs with a top-level app or package. Turn on **Auto-eject installers** and allow Finder access. Leave the other features off. Open the volume and a subfolder in separate Finder windows. Minimize one, close the other and check that the image stays mounted. Close the last window and verify that the attachment disappears from `hdiutil info`. Reopen the DMG and repeat with two tabs. Also test navigating away, reopening during the confirmation delay, pausing and holding a file open. A failed eject should appear in Activity without a disk name.
+
+On Apple silicon running macOS 27.3, an isolated Swift harness restricted the production monitor to a disposable mount. Finder scripting and Accessibility actions exercised APFS windows, a minimized subfolder, reopening, navigation and two tabs. An open file blocked eject on an HFS+ package image. Closing a newly opened window after releasing the file succeeded. Both image types disappeared from the attachment list. The harness used existing host access. First-time consent in the distributed app, actual installation, physical mouse input and the macOS 14 runtime remain unverified.
+
 ## 0.5.1 app icon
 
 Regenerating the flat artwork in a clean directory reproduced the committed PNG and ICNS byte for byte. All ten standard and Retina representations decoded with transparency at the expected sizes. The ad hoc app bundled the same ICNS.

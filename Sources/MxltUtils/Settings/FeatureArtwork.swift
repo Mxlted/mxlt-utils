@@ -102,3 +102,26 @@ struct FeatureArtwork: View {
         }
     }
 }
+
+struct InstallerArtwork: View {
+    var body: some View {
+        let drive = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        ZStack {
+            drive.fill(LinearGradient(colors: [Color(white: 0.52), Color(white: 0.74), Color(white: 0.47)],
+                                      startPoint: .leading, endPoint: .trailing))
+                .offset(y: 4)
+            drive.fill(LinearGradient(colors: [.white, Color(white: 0.83)], startPoint: .top, endPoint: .bottom))
+                .overlay(drive.strokeBorder(.black.opacity(0.17)))
+            Image(systemName: "eject.fill")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(LinearGradient(colors: [Color(red: 1, green: 0.62, blue: 0.3), .copperFill],
+                                                startPoint: .top, endPoint: .bottom))
+            Capsule().fill(.black.opacity(0.48)).frame(width: 12, height: 2)
+                .offset(x: 15, y: 22)
+        }
+        .frame(width: 60, height: 40)
+        .rotationEffect(.degrees(-8))
+        .shadow(color: .black.opacity(0.16), radius: 3, y: 3)
+        .accessibilityHidden(true)
+    }
+}

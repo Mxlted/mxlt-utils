@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Enable **Auto-eject installers** in General or the menu bar to eject a read-only installer DMG after closing its last Finder window or tab. Busy disks stay mounted.
+
 ## 0.5.1
 
 - The app icon now has a flat ivory pointer and close symbol on a softer orange gradient.

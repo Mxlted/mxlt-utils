@@ -5,7 +5,7 @@
 <h1 align="center">mxlt-utils</h1>
 
 <p align="center"><strong>Small tools. Your way.</strong></p>
-<p align="center">Quit apps when you close their last window. Hold the mouse wheel to scroll in any direction.<br>Use either feature or both from your Mac’s menu bar.</p>
+<p align="center">Quit apps when you close their last window. Hold the mouse wheel to scroll in any direction.<br>Choose the tools you want from your Mac’s menu bar.</p>
 
 <p align="center">
   <a href="https://github.com/Mxlted/mxlt-utils/releases"><img src="https://img.shields.io/github/v/release/Mxlted/mxlt-utils?label=release&amp;color=b74a18" alt="Latest release"></a>
@@ -49,6 +49,12 @@ Return to the starting point to pause. Release the button or press **Esc** to st
 
 A quick middle click goes to the window where you pressed. If that window moves, closes or gets covered before the click lands, mxlt-utils cancels the click. Regular wheel and trackpad scrolling stay unchanged.
 
+## Auto-eject installers (source builds)
+
+Turn on **Auto-eject installers** in the menu bar or **Settings → General** and allow Finder access when prompted. After you close the last Finder window or tab showing the installer, mxlt-utils waits a second and ejects the disk image. Minimizing a window or browsing away keeps it mounted.
+
+This works with read-only DMGs that mount a single volume with an app or installer package at the top level. A busy disk stays mounted. The downloaded DMG stays on your Mac.
+
 ## Per-app exceptions
 
 While using an app, open the mxlt-utils menu and choose **Keep [app] running** or **Disable middle scrolling in [app]**. Each feature has its own list.
@@ -58,7 +64,7 @@ While using an app, open the mxlt-utils menu and choose **Keep [app] running** o
 
 ## Access & privacy
 
-Both features are off on first launch. Turn on either one from the menu bar, then allow **mxlt-utils** in **System Settings → Privacy & Security → Accessibility**. If the app still asks for access, click **Check again**.
+All features are off on first launch. Quit on Close and Middle scrolling use **System Settings → Privacy & Security → Accessibility**. Auto-eject uses **Privacy & Security → Automation → mxlt-utils → Finder** independently.
 
 mxlt-utils uses Accessibility to check which windows are open and respond to the middle button. All processing stays on your Mac. No accounts, telemetry or network requests.
 

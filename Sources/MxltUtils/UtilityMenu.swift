@@ -15,11 +15,16 @@ struct UtilityMenu: View {
             Label("Middle scrolling", systemImage: SettingsSection.scroll.icon)
         }
         .help(model.scroll.status)
+        Toggle(isOn: Binding(get: { model.eject.enabled }, set: { model.eject.enabled = $0 })) {
+            Label("Auto-eject installers", systemImage: "eject")
+        }
+        .help("Eject an installer DMG when its last Finder window or tab closes.")
         Button(model.paused ? "Resume features" : "Pause all features",
                systemImage: model.paused ? "play.fill" : "pause.fill") { model.paused.toggle() }
 
-        if model.accessNeeded || model.inputAccessNeedsRetry || model.canRetry {
+        if model.accessNeeded || model.inputAccessNeedsRetry || model.canRetry || model.eject.needsAttention {
             Divider()
+            if model.eject.needsAttention { FinderAccessActions(model: model.eject) }
             if model.accessNeeded {
                 Button("Allow Accessibility…", systemImage: "hand.raised") { model.system.requestAccessibility() }
             }

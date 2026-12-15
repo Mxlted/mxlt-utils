@@ -18,6 +18,8 @@ lipo -archs "$APP_BUNDLE_PATH/Contents/MacOS/MxltUtils"
 
 `Resources/Info.plist` owns version and deployment metadata. The bundle script compiles Release by default, includes license and provenance, and applies a hardened ad hoc signature for development. Use `CONFIGURATION=debug` for diagnostics. The default outputs are `build/mxlt-utils.app` and `build/mxlt-utils Fixture.app`. Set `FIXTURE_BUNDLE_PATH` for a different fixture location.
 
+For Auto-eject installers, test the bundled app. It includes the [Apple Events entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.automation.apple-events) and [usage description](https://developer.apple.com/documentation/bundleresources/information-property-list/nsappleeventsusagedescription) for Finder access. The standalone SwiftPM executable lacks the app's signed identity and permission message.
+
 For SDKs 26 and later the app build passes the selected SDK version and the macOS 14 deployment target separately to the linker. Check both with `xcrun vtool -show-build "$APP_BUNDLE_PATH/Contents/MacOS/MxltUtils"`. Reporting the deployment target as the SDK can put native controls in compatibility mode.
 
 The builders require a physical existing parent outside protected directories and reject symlinks, nested bundles and ambiguous destinations. Only a previously generated development app with the matching identifier, executable, valid ad hoc signature, directory identity and adjacent hidden development marker can be rebuilt in place. Keep the marker with that output. Use a fresh path for legacy, moved, unrecognized or distribution bundles. Never remove an existing artifact to satisfy a guard.
