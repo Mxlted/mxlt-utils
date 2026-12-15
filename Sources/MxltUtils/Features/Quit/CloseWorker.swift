@@ -23,7 +23,8 @@ enum ReleaseResult: Sendable {
 /// mailbox is the sole cross-queue state. Never hold its lock across IPC or callbacks.
 final class CloseWorker: @unchecked Sendable {
     typealias Change = @MainActor @Sendable (CloseCancellationReason) -> Void
-    typealias Candidate = (hit: CloseProof, observation: CloseWindowObservation, processID: pid_t, bundleIdentifier: String?)
+    typealias Observe = (AccessibilityClient.Hit, Bool, @escaping Change) -> (any CloseObservation)?
+    typealias Candidate = (hit: CloseProof, observation: any CloseObservation, processID: pid_t, bundleIdentifier: String?)
     typealias Decision = @MainActor @Sendable (CloseDecision, TimeInterval, Bool) -> Void
 
     struct Press: Sendable {
@@ -48,7 +49,9 @@ final class CloseWorker: @unchecked Sendable {
     private let now: @Sendable () -> TimeInterval
     private let candidateCapture: ((TimeInterval, pid_t) -> AccessibilityClient.Hit?)?
     private let capture: ((Press) -> AccessibilityClient.Hit?)?
-    private lazy var client = AccessibilityClient(uptime: now)
+    private let observe: Observe
+    private let makeClient: () -> AccessibilityClient
+    private lazy var client = makeClient()
     private var candidate: (token: UInt64, hit: AccessibilityClient.Hit)?
     private var active: AccessibilityClient.Hit?
     private var downTime: TimeInterval = 0
@@ -57,10 +60,14 @@ final class CloseWorker: @unchecked Sendable {
 
     init(queue: DispatchQueue = DispatchQueue(label: "com.mxlted.mxlt-utils.quit.accessibility", qos: .userInitiated),
          now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         makeClient: (() -> AccessibilityClient)? = nil,
+         observe: @escaping Observe = { CloseWindowObservation(hit: $0, watchFocus: $1, onChange: $2) },
          candidateCapture: ((TimeInterval, pid_t) -> AccessibilityClient.Hit?)? = nil,
          capture: ((Press) -> AccessibilityClient.Hit?)? = nil) {
         self.queue = queue
         self.now = now
+        self.makeClient = makeClient ?? { AccessibilityClient(uptime: now) }
+        self.observe = observe
         self.candidateCapture = candidateCapture
         self.capture = capture
     }
@@ -87,7 +94,7 @@ final class CloseWorker: @unchecked Sendable {
                 else { hit = self.client.shortcutWindow(eventTime: requested, targetPID: targetPID) }
                 guard self.currentCandidate(generation) else { return }
                 guard let hit,
-                      let observation = CloseWindowObservation(hit: hit, watchFocus: true, onChange: onChange)
+                      let observation = self.observe(hit, true, onChange)
                 else {
                     DispatchQueue.main.async { if self.currentCandidate(generation) { completion(nil) } }
                     return
@@ -180,10 +187,10 @@ final class CloseWorker: @unchecked Sendable {
     }
 
     func prepareObservation(generation: UInt64, onChange: @escaping Change,
-                            completion: @escaping @MainActor @Sendable (CloseWindowObservation?) -> Void) {
+                            completion: @escaping @MainActor @Sendable ((any CloseObservation)?) -> Void) {
         queue.async {
             guard self.current(generation), let hit = self.active else { return }
-            let observation = CloseWindowObservation(hit: hit, onChange: onChange)
+            let observation = self.observe(hit, false, onChange)
             DispatchQueue.main.async { if self.current(generation) { completion(observation) } }
         }
     }

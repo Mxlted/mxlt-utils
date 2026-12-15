@@ -86,7 +86,7 @@ final class CloseMonitor: QuitMonitoring {
         var deadline: TimeInterval
         var phase: Phase = .pressed
         var awaitingHide: (() -> Void)?
-        var observation: CloseWindowObservation?
+        var observation: (any CloseObservation)?
 
         init(_ identity: EventIdentity, app: NSRunningApplication, deadline: TimeInterval,
              hostedPanel: HostedPanelEventIdentity? = nil, button: Int? = nil,
@@ -430,7 +430,7 @@ final class CloseMonitor: QuitMonitoring {
         startConfirmation(hit: hit, token: generation, validUntil: requestedAt + CloseSession.maximumDuration)
     }
 
-    private func observeShortcutDestruction(_ observation: CloseWindowObservation, token: UInt64) {
+    private func observeShortcutDestruction(_ observation: any CloseObservation, token: UInt64) {
         observation.onWindowDestroyed = { [weak self] in
             guard let self, token == self.generation else { return }
             self.shortcutDestroyed = true

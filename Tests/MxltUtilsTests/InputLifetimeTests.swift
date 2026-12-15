@@ -236,6 +236,88 @@ final class InputLifetimeTests: XCTestCase {
     }
 
     @MainActor
+    private final class Observation: CloseObservation {
+        var starts = 0
+        var stops = 0
+        var onChange: CloseWorker.Change = { _ in }
+        var onWindowDestroyed: (@MainActor @Sendable () -> Void)?
+        func start() { starts += 1 }
+        func stop() { stops += 1 }
+    }
+
+    @MainActor
+    func testOnlySuccessfulMiddleReplayAndStableLastTabCanRequestOneGracefulQuit() async {
+        for allowReplay in [false, true] {
+            let suite = "MiddleBridge.\(UUID())"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let model = QuitModel(defaults: defaults, readAccessibility: { true }, readLoginStatus: { .notRegistered })
+            model.enabled = true
+            model.forceQuitEnabled = true
+            model.setMonitoringState(.running)
+            let state = Scenario()
+            state.valid.withLock { $0 = allowReplay }
+            let service = state.service()
+            let queue = DispatchQueue(label: "test.middle-quit")
+            let observation = Observation()
+            let clock = state.clock
+            let timing = InputTiming(now: { clock.withLock { $0 } }, schedule: { _, _ in })
+            let reads = OSAllocatedUnfairLock(initialState: 0)
+            let worker = CloseWorker(queue: queue, now: timing.now, makeClient: {
+                AccessibilityClient(readAttribute: { _, attribute in
+                    guard attribute as String == kAXWindowsAttribute else { return (.failure, nil) }
+                    let count = reads.withLock { $0 += 1; return $0 }
+                    clock.withLock { $0 = count == 1 ? 10.02 : 10.26 }
+                    return (.success, [] as NSArray)
+                }, uptime: timing.now)
+            }, observe: { _, focus, _ in
+                XCTAssertFalse(focus)
+                return observation
+            }, capture: { press in
+                XCTAssertTrue(press.middleClick && press.includingTabs)
+                let window = AXUIElementCreateApplication(999_998)
+                return AccessibilityClient.Hit(application: .current, appElement: window, window: window,
+                    initialWindows: [window], buttonFrame: CGRect(x: 20, y: 20, width: 60, height: 60),
+                    allowsApplicationHide: false, trigger: .middleClickTab)
+            })
+            var requests = [Bool]()
+            let done = allowReplay ? expectation(description: "graceful quit recorded") : nil
+            let monitor = CloseMonitor(model: model, worker: worker, timing: timing, readPID: { _ in 999_998 },
+                applicationForPID: { _ in .current }, eligibility: { _ in true }, terminate: { _, force in
+                    requests.append(force)
+                    done?.fulfill()
+                    return false
+                })
+            service.onAuxiliaryPress = monitor.cancelForAuxiliaryInput
+            service.onMiddleClickBegan = monitor.beginInterceptedMiddleClick
+            service.onMiddleClickFinished = monitor.finishInterceptedMiddleClick
+            let down = event(.otherMouseDown, time: 9.98)
+            let up = event(.otherMouseUp, time: 10)
+            // The stamped PID is sufficient for a release whose surface has already closed.
+            up.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: 0)
+            up.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: 0)
+            XCTAssertTrue(service.handle(.otherMouseDown, event: down))
+            XCTAssertTrue(monitor.hasPendingAttempt)
+            await flush(queue)
+            monitor.handle(.otherMouseUp, event: up) // An unmatched raw up cannot complete interception.
+            await flush(queue)
+            XCTAssertEqual(observation.starts, 0)
+            XCTAssertTrue(service.handle(.otherMouseUp, event: up))
+            await flush()
+            await flush(state.queue)
+            await flush(queue)
+            if let done { await fulfillment(of: [done], timeout: 2) }
+            XCTAssertEqual(requests, allowReplay ? [false] : [])
+            XCTAssertEqual(reads.withLock { $0 }, allowReplay ? 2 : 0)
+            XCTAssertEqual(observation.starts, allowReplay ? 1 : 0)
+            XCTAssertEqual(observation.stops, observation.starts)
+            XCTAssertFalse(monitor.hasPendingAttempt)
+            XCTAssertEqual(state.posts, allowReplay ? [.otherMouseDown, .otherMouseUp] : [])
+            service.stopImmediately()
+        }
+    }
+
+    @MainActor
     func testPendingMovingCenteredAndDrainingValidationCounts() async {
         let state = Scenario()
         let service = state.service()

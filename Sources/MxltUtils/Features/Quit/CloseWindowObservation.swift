@@ -2,11 +2,18 @@ import ApplicationServices
 import CallQuitsCore
 import Foundation
 
+protocol CloseObservation: AnyObject, Sendable {
+    @MainActor var onChange: CloseWorker.Change { get set }
+    @MainActor var onWindowDestroyed: (@MainActor @Sendable () -> Void)? { get set }
+    @MainActor func start()
+    @MainActor func stop()
+}
+
 /// Once registered, creation notifications also catch replacements between snapshots.
 /// Registration is worker-only; source activation and removal are main-thread-only.
 // AXObserver is configured once on the worker, then its source and relay are owned
 // exclusively by the main run loop. No AX element is handed back to the monitor.
-final class CloseWindowObservation: @unchecked Sendable {
+final class CloseWindowObservation: CloseObservation, @unchecked Sendable {
     @MainActor private final class Relay {
         var onChange: @MainActor @Sendable (CloseCancellationReason) -> Void
         var onWindowDestroyed: (@MainActor @Sendable () -> Void)?
