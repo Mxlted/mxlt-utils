@@ -107,14 +107,14 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertFalse(model.canRetry)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for section in SettingsSection.allCases {
-                let panel = window()
-                panel.isReleasedWhenClosed = false
+                let panel = AppDelegate.makeSettingsWindow(model: model, selection: section)
                 panel.appearance = NSAppearance(named: appearance)
-                let host = NSHostingController(rootView: SettingsView(model: model, selection: section))
-                panel.contentViewController = host
+                let host = try XCTUnwrap(panel.contentViewController as? NSHostingController<SettingsView>)
                 panel.setFrame(NSRect(x: 0, y: 0, width: 640, height: 530), display: false)
                 let view = host.view
                 view.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+                XCTAssertEqual(panel.minSize, CGSize(width: 640, height: 530))
                 XCTAssertEqual(panel.frame.size, CGSize(width: 640, height: 530))
                 // fittingSize without a width proposes unlimited single-line text.
                 // Measure the SwiftUI layout under the actual minimum content proposal.

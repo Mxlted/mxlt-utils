@@ -23,8 +23,11 @@ struct SettingsView: View {
     @ObservedObject var model: UtilityModel
     @State private var selection: SettingsSection
 
-    init(model: UtilityModel, selection: SettingsSection = .general) {
+    private let minimumContentSize: CGSize
+
+    init(model: UtilityModel, minimumContentSize: CGSize, selection: SettingsSection = .general) {
         self.model = model
+        self.minimumContentSize = minimumContentSize
         _selection = State(initialValue: selection)
     }
 
@@ -79,7 +82,9 @@ struct SettingsView: View {
                     }
                 }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.background(Color(nsColor: .windowBackgroundColor)).tint(Color.accentColor)
+        }
+        .frame(minWidth: minimumContentSize.width, minHeight: minimumContentSize.height)
+        .background(Color(nsColor: .windowBackgroundColor)).tint(Color.accentColor)
     }
 }
 

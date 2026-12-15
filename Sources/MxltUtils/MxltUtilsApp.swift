@@ -70,14 +70,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         savePlacement()
         UtilityModel.shared.stop()
     }
+    static func makeSettingsWindow(model: UtilityModel, selection: SettingsSection = .general) -> NSWindow {
+        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 570),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                             backing: .buffered, defer: false)
+        panel.title = "mxlt-utils"
+        panel.isReleasedWhenClosed = false
+        // A hosting controller updates the window minimum on every layout.
+        // Give all panes the same minimum after subtracting the native title bar.
+        let minimum = NSSize(width: 640, height: 530)
+        let content = panel.contentRect(forFrameRect: NSRect(origin: .zero, size: minimum))
+        panel.contentViewController = NSHostingController(rootView:
+            SettingsView(model: model, minimumContentSize: content.size, selection: selection))
+        panel.minSize = minimum
+        return panel
+    }
+
     func showSettings() {
         if window == nil {
-            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 570),
-                                 styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            panel.title = "mxlt-utils"
-            panel.minSize = NSSize(width: 640, height: 530)
-            panel.isReleasedWhenClosed = false
-            panel.contentViewController = NSHostingController(rootView: SettingsView(model: UtilityModel.shared))
+            let panel = Self.makeSettingsWindow(model: UtilityModel.shared)
             Self.restoreSettingsFrame(of: panel, name: settingsName)
             window = panel
             panel.delegate = self
