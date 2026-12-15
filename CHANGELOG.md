@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- The app icon now has a flat ivory pointer and close symbol on a softer orange gradient.
+
 ## 0.5.0
 
 - A new app icon combines the mouse pointer and close button. Look for the same shape in the menu bar.

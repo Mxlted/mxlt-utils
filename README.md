@@ -16,8 +16,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.5.0/mxlt-utils-0.5.0-macos-arm64.dmg"><strong>Download for Mac</strong></a> ·
-  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.5.0/SHA256SUMS.txt">Checksums</a> ·
+  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.5.1/mxlt-utils-0.5.1-macos-arm64.dmg"><strong>Download for Mac</strong></a> ·
+  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.5.1/SHA256SUMS.txt">Checksums</a> ·
   <a href="https://github.com/Mxlted/mxlt-utils/releases">Release notes</a> ·
   <a href="https://github.com/Mxlted/mxlt-utils/issues/new/choose">Report an issue</a>
 </p>

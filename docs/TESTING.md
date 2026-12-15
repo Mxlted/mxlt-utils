@@ -34,6 +34,12 @@ git diff --check
 git diff --cached --check
 ```
 
+## 0.5.1 app icon
+
+Regenerating the flat artwork in a clean directory reproduced the committed PNG and ICNS byte for byte. All ten standard and Retina representations decoded with transparency at the expected sizes. The ad hoc app bundled the same ICNS.
+
+On Apple silicon running macOS 27.3, nine synthetic checks passed with both features enabled and force quit off. Disposable AppKit windows exercised middle clicks, scrolling, Escape, last-window quit, a minimized window, save-sheet cancellation by Escape and closing the last tab by button, middle click or ⌘W. These checks did not involve a physical mouse.
+
 ## 0.5.0 Settings and app icon
 
 All 270 tests passed in Debug and Release on Apple silicon running macOS 27.3. The Settings window tests cover the four panes, both appearances and constrained window sizes. With disposable preferences, Accessibility actions exercised navigation, the scrolling example, Pause and Resume, the feature switches, exception recovery and clearing Activity. The force-quit confirmation was canceled.
