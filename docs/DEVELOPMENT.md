@@ -18,13 +18,15 @@ lipo -archs "$APP_BUNDLE_PATH/Contents/MacOS/MxltUtils"
 
 `Resources/Info.plist` owns version and deployment metadata. The bundle script compiles Release by default, includes license and provenance, and applies a hardened ad hoc signature for development. Use `CONFIGURATION=debug` for diagnostics. The default outputs are `build/mxlt-utils.app` and `build/mxlt-utils Fixture.app`. Set `FIXTURE_BUNDLE_PATH` for a different fixture location.
 
+For SDKs 26 and later the app build passes the selected SDK version and the macOS 14 deployment target separately to the linker. Check both with `xcrun vtool -show-build "$APP_BUNDLE_PATH/Contents/MacOS/MxltUtils"`. Reporting the deployment target as the SDK can put native controls in compatibility mode.
+
 The builders require a physical existing parent outside protected directories and reject symlinks, nested bundles and ambiguous destinations. Only a previously generated development app with the matching identifier, executable, valid ad hoc signature, directory identity and adjacent hidden development marker can be rebuilt in place. Keep the marker with that output. Use a fresh path for legacy, moved, unrecognized or distribution bundles. Never remove an existing artifact to satisfy a guard.
 
 The scripts assemble and verify a private sibling, recheck the original destination, then publish without clobbering a new destination. Repeat development builds swap the generated contents while retaining the outer directory and roll back failed verification. Distribution builds always require a new path.
 
 The script places caches in `.build/` and disables SwiftPM's build sandbox for the local bundle route; it does not disable macOS application protections. Xcode/SwiftPM output, test evidence, fixtures, and release artifacts remain ignored. Never commit credentials or signing material.
 
-Regenerate the Fold icon representations from `Resources/AppIcon-source.png` with `./scripts/generate-icon.sh`. The generator uses explicit bitmap dimensions for every standard and Retina size, preserving the approved artwork and transparency. The committed `.icns` and PNG make normal builds independent of icon generation. The menu bar uses a native template symbol and supports light/dark appearance.
+Regenerate the Fold icon representations from `Resources/AppIcon-source.png` with `./scripts/generate-icon.sh`. The generator uses explicit bitmap dimensions for every standard and Retina size, preserving the approved artwork and transparency. The committed `.icns` and PNG make normal builds independent of icon generation. The menu bar uses a template image of the same folded ribbon and switches to a pause symbol when paused.
 
 ## Workflow
 

@@ -12,6 +12,8 @@ The Swift package has three production targets. `CallQuitsCore` contains close e
 
 `AppDelegate` retains one Settings window. `SettingsPlacement` uses the saved frame, visible work area and public display number as a hint, with the original AppKit autosave coordinates as fallback. Reopening checks placement again and constrains the frame after layout changes. It stores no screen names or serial numbers.
 
+The Settings toolbar and ⌘1–4 select the same four panes. The status bar links to the relevant pane for access, monitoring failures and exception review. The **Try scrolling** popover feeds a primary-button drag or a short example into its own `ScrollGesture`. Only the pattern inside the popover moves. The preview needs no Accessibility grant, starts no monitoring and posts no input.
+
 ## Quit on Close
 
 The passive `CloseMonitor` owns one attempt and its release deadline on the main actor. A new press invalidates prior work. The serial `CloseWorker` owns raw AX hits. Its locked mailbox invalidates obsolete work immediately and keeps only the latest queued shortcut lookup. `CloseWindowObservation` registers on that queue and delivers notifications through a main-run-loop source. Completion stops the source, clears callbacks and releases attempt state. Misses and expired ordinary clicks finish silently.

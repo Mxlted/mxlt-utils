@@ -26,6 +26,14 @@ trap 'rm -rf "$WORK"' EXIT
 umask 022
 APP="$WORK/$(basename "$DEST")"
 SWIFT_FLAGS=(--package-path "$ROOT" --scratch-path "$BUILD_ROOT/swiftpm" --cache-path "$BUILD_ROOT/cache" --config-path "$BUILD_ROOT/config" --security-path "$BUILD_ROOT/security" --disable-sandbox --configuration "$CONFIGURATION")
+# Swift Build can pass the deployment target as the linked SDK version,
+# which puts native controls in compatibility mode even on a current Mac.
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+if (( ${SDK_VERSION%%.*} >= 26 )); then
+  SWIFT_FLAGS+=(--sdk "$(xcrun --sdk macosx --show-sdk-path)"
+                -Xlinker -platform_version -Xlinker macos
+                -Xlinker "$MACOSX_DEPLOYMENT_TARGET" -Xlinker "$SDK_VERSION")
+fi
 swift build "${SWIFT_FLAGS[@]}" --product MxltUtils
 BIN_DIR="$(swift build "${SWIFT_FLAGS[@]}" --show-bin-path)"
 

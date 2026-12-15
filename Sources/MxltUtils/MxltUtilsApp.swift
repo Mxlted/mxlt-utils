@@ -8,48 +8,40 @@ struct MxltUtilsApp: App {
     @ObservedObject private var model = UtilityModel.shared
     var body: some Scene {
         MenuBarExtra {
-            Text("mxlt-utils").font(.headline)
-            Text(model.status)
-            Divider()
-            Toggle("Quit on Close", isOn: Binding(get: { model.quit.enabled }, set: { model.quit.enabled = $0 }))
-            Toggle("Middle scrolling", isOn: Binding(get: { model.scroll.enabled }, set: { model.scroll.enabled = $0 }))
-            if model.quit.enabled { Text("Quit on Close · \(model.quitStatus)") }
-            if model.scroll.enabled { Text("Middle scrolling · \(model.scroll.status)") }
-            if let target = model.menuApplication {
-                Divider()
-                let app = target.exception
-                if model.hasAmbiguousName(app) { Text(app.bundleID) }
-                if target.protectedFromQuit {
-                    Text("\(app.name) is always kept running")
-                } else {
-                    Toggle("Keep \(app.name) running", isOn: Binding(
-                        get: { model.quit.isExcluded(app.bundleID) },
-                        set: { model.quit.exclusions.setExcluded($0, application: app) }
-                    )).disabled(model.quit.needsExceptionReview)
-                }
-                Toggle("Disable middle scrolling in \(app.name)", isOn: Binding(
-                    get: { model.scroll.exclusions.contains(bundleID: app.bundleID) },
-                    set: { model.scroll.exclusions.setExcluded($0, application: app) }
-                )).disabled(model.scroll.needsExceptionReview)
-            }
-            Divider()
-            Toggle("Pause all features", isOn: $model.paused)
-            if model.accessNeeded {
-                Button("Allow Accessibility…") { model.system.requestAccessibility() }
-            }
-            if model.accessNeeded || model.inputAccessNeedsRetry {
-                Button("Open Accessibility Settings…") { model.system.openAccessibilitySettings() }
-                Button("Check again") { model.refresh() }
-            }
-            if model.canRetry { Button("Retry monitoring") { model.retry() } }
-            Button("Settings…") { delegate.showSettings() }.keyboardShortcut(",")
-            Divider()
-            Button("Quit mxlt-utils") { NSApp.terminate(nil) }.keyboardShortcut("q")
+            UtilityMenu(model: model, showSettings: delegate.showSettings)
+                .labelStyle(.titleAndIcon)
         } label: {
-            Image(systemName: model.paused ? "pause.circle" : "slider.horizontal.3")
-                .accessibilityLabel("mxlt-utils: \(model.status)")
+            Group {
+                if model.paused {
+                    Image(systemName: "pause.circle.fill")
+                } else {
+                    Image(nsImage: Self.menuMark)
+                }
+            }
+            .accessibilityLabel("mxlt-utils: \(model.status)")
         }.menuBarExtraStyle(.menu)
     }
+
+    /// The silhouette of the folded ribbon on the app icon, drawn at menu-bar size.
+    private static let menuMark: NSImage = {
+        let image = NSImage(size: NSSize(width: 21, height: 18), flipped: false) { _ in
+            let ribbon = NSBezierPath()
+            ribbon.lineWidth = 3.4
+            ribbon.lineCapStyle = .round
+            ribbon.lineJoinStyle = .round
+            ribbon.move(to: NSPoint(x: 2, y: 5))
+            ribbon.line(to: NSPoint(x: 7, y: 13))
+            ribbon.line(to: NSPoint(x: 12, y: 5))
+            ribbon.move(to: NSPoint(x: 10.5, y: 7.4))
+            ribbon.line(to: NSPoint(x: 14, y: 13))
+            ribbon.line(to: NSPoint(x: 19, y: 5))
+            NSColor.black.setStroke()
+            ribbon.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
 }
 
 @MainActor
@@ -71,18 +63,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         UtilityModel.shared.stop()
     }
     static func makeSettingsWindow(model: UtilityModel, selection: SettingsSection = .general) -> NSWindow {
-        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 570),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable],
+        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 688, height: 628),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
+        let initialFrame = panel.frame
         panel.title = "mxlt-utils"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.titlebarSeparatorStyle = .none
         panel.isReleasedWhenClosed = false
-        // A hosting controller updates the window minimum on every layout.
-        // Give all panes the same minimum after subtracting the native title bar.
+        // SwiftUI accounts for the title bar during sizing even though the
+        // background and toolbar draw beneath it. Subtract the actual inset once.
         let minimum = NSSize(width: 640, height: 530)
-        let content = panel.contentRect(forFrameRect: NSRect(origin: .zero, size: minimum))
-        panel.contentViewController = NSHostingController(rootView:
-            SettingsView(model: model, minimumContentSize: content.size, selection: selection))
+        let titleBar = panel.frame.height - panel.contentLayoutRect.height
+        let content = NSSize(width: minimum.width, height: minimum.height - titleBar)
+        let host = NSHostingController(rootView:
+            SettingsView(model: model, minimumContentSize: content, selection: selection))
+        panel.contentViewController = host
         panel.minSize = minimum
+        panel.setFrame(initialFrame, display: false)
         return panel
     }
 

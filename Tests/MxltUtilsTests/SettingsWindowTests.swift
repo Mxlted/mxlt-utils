@@ -87,6 +87,60 @@ final class SettingsWindowTests: XCTestCase {
         }
     }
 
+    func testFirstOpenAndMinimumSizesSurviveAllPaneShortcuts() throws {
+        _ = NSApplication.shared
+        let name = "SettingsLayout-\(UUID())"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let quit = QuitModel(defaults: defaults, readAccessibility: { false }, readLoginStatus: { .notRegistered })
+        let model = UtilityModel(defaults: defaults, quit: quit)
+        model.start()
+        defer { model.stop() }
+        let panel = AppDelegate.makeSettingsWindow(model: model)
+        defer { panel.close() }
+        for size in [NSSize(width: 688, height: 628), NSSize(width: 640, height: 530)] {
+            if size.width == 640 { panel.setFrame(NSRect(origin: panel.frame.origin, size: size), display: false) }
+            for (character, code) in [("2", 19), ("3", 20), ("4", 21), ("1", 18)] {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                    characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: UInt16(code)))
+                panel.contentView?.layoutSubtreeIfNeeded()
+                XCTAssertTrue(panel.performKeyEquivalent(with: event))
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.025))
+                XCTAssertEqual(panel.frame.size, size)
+                XCTAssertEqual(panel.minSize, NSSize(width: 640, height: 530))
+            }
+        }
+        XCTAssertFalse(model.isPolling)
+        XCTAssertFalse(quit.enabled)
+        XCTAssertFalse(model.scroll.enabled)
+        XCTAssertFalse(quit.forceQuitEnabled)
+    }
+
+    func testRecoveryLinksFollowTheAffectedFeature() throws {
+        for key in ["quit.excludedApplications", "scroll.exclusions"] {
+            let name = "SettingsRecovery-\(UUID())"
+            let defaults = UserDefaults(suiteName: name)!
+            defer { defaults.removePersistentDomain(forName: name) }
+            defaults.set(Data([0xff]), forKey: key)
+            let quit = QuitModel(defaults: defaults, readAccessibility: { false }, readLoginStatus: { .notRegistered })
+            let model = UtilityModel(defaults: defaults, quit: quit)
+            model.start()
+            defer { model.stop() }
+            XCTAssertNil(model.state.recoveryPane)
+            quit.enabled = true
+            model.scroll.enabled = true
+            XCTAssertEqual(model.state.recoveryPane, key == "scroll.exclusions" ? .scroll : .quit)
+            model.paused = true
+            XCTAssertNil(model.state.recoveryPane)
+            model.paused = false
+            if quit.needsExceptionReview { quit.confirmExceptions() } else { model.scroll.confirmExceptions() }
+            XCTAssertEqual(model.state.recoveryPane, .general)
+            XCTAssertTrue(model.accessNeeded)
+            XCTAssertEqual(defaults.data(forKey: key + ".beforeRecovery"), Data([0xff]))
+        }
+    }
+
     func testAllPanesAtMinimumSizeInBothAppearances() throws {
         _ = NSApplication.shared
         let suite = "TestSettings.\(UUID())"
@@ -105,7 +159,7 @@ final class SettingsWindowTests: XCTestCase {
         defer { model.stop() }
         XCTAssertTrue(model.accessNeeded)
         XCTAssertFalse(model.canRetry)
-        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua] {
             for section in SettingsSection.allCases {
                 let panel = AppDelegate.makeSettingsWindow(model: model, selection: section)
                 panel.appearance = NSAppearance(named: appearance)
@@ -122,12 +176,6 @@ final class SettingsWindowTests: XCTestCase {
                 XCTAssertLessThanOrEqual(size.width, view.bounds.width)
                 XCTAssertLessThanOrEqual(size.height, view.bounds.height)
                 XCTAssertEqual(view.bounds.width, 640)
-                if section == .general {
-                    let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
-                        timestamp: 1, windowNumber: panel.windowNumber, context: nil, characters: "2",
-                        charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19))
-                    XCTAssertTrue(panel.performKeyEquivalent(with: key))
-                }
                 if let path = ProcessInfo.processInfo.environment["MXLT_UI_EVIDENCE"] {
                     let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
                     view.cacheDisplay(in: view.bounds, to: image)

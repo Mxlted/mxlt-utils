@@ -44,14 +44,27 @@ final class MiddleScrollIndicator {
 
     private final class IndicatorView: NSView {
         override func draw(_ dirtyRect: NSRect) {
-            NSColor.windowBackgroundColor.withAlphaComponent(0.88).setFill()
-            NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).fill()
-            NSColor.labelColor.withAlphaComponent(0.7).setStroke()
-            let cross = NSBezierPath()
-            cross.lineWidth = 1.5
-            cross.move(to: NSPoint(x: 14, y: 7)); cross.line(to: NSPoint(x: 14, y: 21))
-            cross.move(to: NSPoint(x: 7, y: 14)); cross.line(to: NSPoint(x: 21, y: 14))
-            cross.stroke()
+            let disk = NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1))
+            NSColor(white: 0.12, alpha: 0.94).setFill()
+            disk.fill()
+            NSColor.white.setStroke()
+            disk.lineWidth = 1.25
+            disk.stroke()
+
+            let arrows = NSBezierPath()
+            arrows.lineWidth = 1.5
+            arrows.lineCapStyle = .round
+            arrows.lineJoinStyle = .round
+            for i in 0..<4 {
+                let angle = CGFloat(i) * .pi / 2
+                let x = cos(angle), y = sin(angle)
+                arrows.move(to: NSPoint(x: 14 + 6 * x - 2.5 * y, y: 14 + 6 * y + 2.5 * x))
+                arrows.line(to: NSPoint(x: 14 + 8.5 * x, y: 14 + 8.5 * y))
+                arrows.line(to: NSPoint(x: 14 + 6 * x + 2.5 * y, y: 14 + 6 * y - 2.5 * x))
+            }
+            arrows.stroke()
+            NSColor(srgbRed: 1, green: 0.57, blue: 0.28, alpha: 1).setFill()
+            NSBezierPath(ovalIn: bounds.insetBy(dx: 11.5, dy: 11.5)).fill()
         }
     }
 }

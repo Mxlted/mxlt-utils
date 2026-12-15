@@ -23,7 +23,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/settings.png" width="640" alt="Middle scrolling settings in the dark appearance, with scroll speed, dead zone, direction, smoothing and app exceptions">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/settings-light.png">
+    <img src="docs/images/settings.png" width="688" alt="Middle scrolling in the current source build, with a local preview, speed, dead zone, smoothing, direction and app exceptions">
+  </picture>
 </p>
 
 ## Quit on Close

@@ -61,6 +61,7 @@ final class UtilityModel: ObservableObject {
     var inputAccessNeedsRetry: Bool {
         wantsScroll && scrollMonitoring == .failed && scrollService.inputAccessUnavailable
     }
+    var scrollNeedsRetry: Bool { canRetry && scrollMonitoring == .failed }
     var canRetry: Bool {
         !suspended && system.accessibilityGranted && (quit.canRetryMonitoring || scrollMonitoring == .failed)
     }
@@ -71,21 +72,45 @@ final class UtilityModel: ObservableObject {
         if quit.needsExceptionReview { return "Review exceptions" }
         return quit.statusMessage
     }
-    var status: String {
-        if paused { return "Paused" }
-        if sessionSuspended { return "Session inactive" }
-        if !quit.enabled && !scroll.enabled { return "Choose a feature to begin" }
-        if quit.enabled && quit.needsExceptionReview { return "Review Quit on Close exceptions" }
-        if scroll.enabled && scroll.needsExceptionReview { return "Review middle scrolling exceptions" }
-        if accessNeeded { return "Accessibility access needed" }
-        if inputAccessNeedsRetry { return "Middle scrolling needs input access" }
-        if quit.canRetryMonitoring && scrollMonitoring == .failed { return "Both monitors stopped" }
-        if quit.canRetryMonitoring { return "Quit on Close stopped" }
-        if scrollMonitoring == .failed { return "Middle scrolling stopped" }
-        if !started || (wantsQuit && !quit.monitorRunning) || (wantsScroll && scrollMonitoring != .running) {
-            return "Starting…"
+    enum Status: Equatable {
+        case paused, inactive, idle, reviewQuit, reviewScroll, accessNeeded, inputUnavailable
+        case bothStopped, quitStopped, scrollStopped, starting, ready
+
+        var message: String {
+            switch self {
+            case .paused: "Paused"
+            case .inactive: "Session inactive"
+            case .idle: "Choose a feature to begin"
+            case .reviewQuit: "Review Quit on Close exceptions"
+            case .reviewScroll: "Review middle scrolling exceptions"
+            case .accessNeeded: "Accessibility access needed"
+            case .inputUnavailable: "Middle scrolling needs input access"
+            case .bothStopped: "Both monitors stopped"
+            case .quitStopped: "Quit on Close stopped"
+            case .scrollStopped: "Middle scrolling stopped"
+            case .starting: "Starting…"
+            case .ready: "Ready"
+            }
         }
-        return "Ready"
+    }
+
+    var status: String { state.message }
+
+    var state: Status {
+        if paused { return .paused }
+        if sessionSuspended { return .inactive }
+        if !quit.enabled && !scroll.enabled { return .idle }
+        if quit.enabled && quit.needsExceptionReview { return .reviewQuit }
+        if scroll.enabled && scroll.needsExceptionReview { return .reviewScroll }
+        if accessNeeded { return .accessNeeded }
+        if inputAccessNeedsRetry { return .inputUnavailable }
+        if quit.canRetryMonitoring && scrollMonitoring == .failed { return .bothStopped }
+        if quit.canRetryMonitoring { return .quitStopped }
+        if scrollMonitoring == .failed { return .scrollStopped }
+        if !started || (wantsQuit && !quit.monitorRunning) || (wantsScroll && scrollMonitoring != .running) {
+            return .starting
+        }
+        return .ready
     }
 
     func hasAmbiguousName(_ app: AppException) -> Bool {
