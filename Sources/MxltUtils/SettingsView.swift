@@ -3,9 +3,17 @@ import CallQuitsCore
 import MxltCore
 import SwiftUI
 
-private enum SettingsSection: String, CaseIterable, Identifiable {
+enum SettingsSection: String, CaseIterable, Identifiable {
     case general = "General", quit = "Quit on Close", scroll = "Middle scrolling", activity = "Activity"
     var id: String { rawValue }
+    var key: KeyEquivalent {
+        switch self {
+        case .general: "1"
+        case .quit: "2"
+        case .scroll: "3"
+        case .activity: "4"
+        }
+    }
     var icon: String {
         switch self { case .general: "slider.horizontal.3"; case .quit: "xmark.circle"; case .scroll: "computermouse"; case .activity: "clock" }
     }
@@ -13,7 +21,22 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @ObservedObject var model: UtilityModel
-    @State private var selection: SettingsSection = .general
+    @State private var selection: SettingsSection
+
+    init(model: UtilityModel, selection: SettingsSection = .general) {
+        self.model = model
+        _selection = State(initialValue: selection)
+    }
+
+    private var version: String {
+        guard Bundle.main.bundleIdentifier == "com.mxlted.mxlt-utils",
+              let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else {
+            return "Development build"
+        }
+        return "Version \(version) (\(build))"
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
@@ -30,14 +53,18 @@ struct SettingsView: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8).padding(.horizontal, 9)
                             .background(selection == section ? Color.accentColor.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 7))
                             .contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityAddTraits(selection == section ? .isSelected : [])
+                    }.buttonStyle(.plain)
+                        .keyboardShortcut(section.key, modifiers: .command)
+                        .accessibilityIdentifier("settings.pane.\(section)")
+                        .accessibilityAddTraits(selection == section ? .isSelected : [])
                 }
                 Spacer(minLength: 12)
                 Label(model.status, systemImage: model.paused ? "pause.circle" : "circle.fill")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button(model.paused ? "Resume features" : "Pause all features") { model.paused.toggle() }
                     .frame(maxWidth: .infinity)
-                Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0")")
+                    .accessibilityIdentifier("settings.pause")
+                Text(version)
                     .font(.caption2).foregroundStyle(.tertiary)
             }.padding(16).frame(width: 190).background(.bar)
             Divider()
@@ -45,14 +72,14 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(selection.rawValue).font(.title2.weight(.semibold))
                     switch selection {
-                    case .general: GeneralPane(model: model)
-                    case .quit: QuitPane(model: model.quit)
+                    case .general: GeneralPane(model: model, selection: $selection)
+                    case .quit: QuitPane(model: model.quit, status: model.quitStatus)
                     case .scroll: ScrollPane(model: model.scroll)
                     case .activity: ActivityPane(model: model.system)
                     }
                 }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.tint(Color.accentColor)
+        }.background(Color(nsColor: .windowBackgroundColor)).tint(Color.accentColor)
     }
 }
 
@@ -61,40 +88,66 @@ private struct GeneralPane: View {
     @ObservedObject private var system: SystemModel
     @ObservedObject private var quit: QuitModel
     @ObservedObject private var scroll: ScrollModel
-    init(model: UtilityModel) { self.model = model; system = model.system; quit = model.quit; scroll = model.scroll }
+    @Binding var selection: SettingsSection
+
+    init(model: UtilityModel, selection: Binding<SettingsSection>) {
+        self.model = model
+        system = model.system
+        quit = model.quit
+        scroll = model.scroll
+        _selection = selection
+    }
+
     var body: some View {
-        Text("A few useful changes to how your Mac feels. Enable each one when you need it.").foregroundStyle(.secondary)
         GroupBox {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 9) {
                 Toggle("Quit on Close", isOn: $quit.enabled)
-                Text("Quit an app after its last window closes.").font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("settings.quit.enabled")
+                Text(quit.behavior == .lastWindow
+                     ? "Quit after the red button closes the last window."
+                     : "Quit after the red button closes any window.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if quit.additionalCloseMethods {
+                    Text("⌘W and native tabs quit only on the last window.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if quit.needsExceptionReview {
+                    Button("Review Quit on Close exceptions…") { selection = .quit }.controlSize(.small)
+                } else if quit.enabled { featureStatus(model.quitStatus) }
                 Divider()
                 Toggle("Middle scrolling", isOn: $scroll.enabled)
+                    .accessibilityIdentifier("settings.scroll.enabled")
                 Text("Hold the mouse wheel and move to scroll.").font(.caption).foregroundStyle(.secondary)
+                if scroll.needsExceptionReview {
+                    Button("Review middle scrolling exceptions…") { selection = .scroll }.controlSize(.small)
+                } else if scroll.enabled { featureStatus(scroll.status) }
             }.padding(6)
         }
         GroupBox {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 8) {
                 Label(system.accessibilityGranted && !model.inputAccessNeedsRetry ? "Accessibility allowed" : "Accessibility access",
                       systemImage: system.accessibilityGranted && !model.inputAccessNeedsRetry ? "checkmark.shield" : "hand.raised")
                     .font(.headline)
-                Text("Quit on Close checks close controls and windows. Middle scrolling turns a held mouse button into scrolling. Your input stays on this Mac.")
+                Text(model.inputAccessNeedsRetry
+                     ? "Middle scrolling can’t filter input. Restore Accessibility access in System Settings, then retry monitoring."
+                     : "Quit on Close checks windows and controls. Middle scrolling uses the middle button. All input stays on this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
-                if model.inputAccessNeedsRetry {
-                    Text("Input access is unavailable. Restore Accessibility access in System Settings, then retry monitoring.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
                 HStack {
-                    if !system.accessibilityGranted && (quit.enabled || scroll.enabled) {
+                    if model.accessNeeded {
                         Button("Allow access…") { system.requestAccessibility() }
+                            .accessibilityIdentifier("settings.allow")
                     }
-                    Button("Open System Settings") { system.openAccessibilitySettings() }
+                    if model.accessNeeded || model.inputAccessNeedsRetry {
+                        Button("Open System Settings") { system.openAccessibilitySettings() }
+                    }
                     Button("Check again") { model.refresh() }
+                        .accessibilityIdentifier("settings.check")
                 }.controlSize(.small)
-                if system.accessibilityGranted && (quit.enabled || scroll.enabled) {
+                if model.canRetry {
                     Button("Retry monitoring") { model.retry() }.controlSize(.small)
+                        .accessibilityIdentifier("settings.retry")
                 }
-            }.padding(6)
+            }.padding(6).frame(maxWidth: .infinity, alignment: .leading)
         }
         Toggle("Launch at login", isOn: $system.launchAtLogin)
         if let message = system.loginMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
@@ -104,14 +157,19 @@ private struct GeneralPane: View {
             Text("Local. No account or telemetry.").font(.caption).foregroundStyle(.secondary)
         }.font(.caption)
     }
+
+    private func featureStatus(_ status: String) -> some View {
+        Text(status).font(.caption.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+    }
 }
 
 private struct QuitPane: View {
     @ObservedObject var model: QuitModel
+    let status: String
     @State private var confirmForce = false
     var body: some View {
         Toggle("Enable Quit on Close", isOn: $model.enabled).font(.headline)
-        Text(model.enabled ? (model.suspended ? "Paused" : model.statusMessage) : "Off").font(.caption).foregroundStyle(.secondary)
+        Text(status).font(.caption).foregroundStyle(.secondary)
         VStack(alignment: .leading, spacing: 6) {
             Text("After clicking the red close button")
             Picker("Close behavior", selection: $model.behavior) {
@@ -120,7 +178,7 @@ private struct QuitPane: View {
             }.pickerStyle(.menu).labelsHidden()
         }
         Toggle("Include ⌘W and tab closing", isOn: $model.additionalCloseMethods)
-        Text("Close a supported tab with its × button or a middle click. These methods quit only after the last window closes; remaining tabs or windows keep the app open.").font(.caption).foregroundStyle(.secondary)
+        Text("⌘W, a native tab’s × button and a middle click on a native tab quit only after the last window closes.").font(.caption).foregroundStyle(.secondary)
         Text("Clicking Cancel in an app’s last standalone dialog, such as TextEdit’s opening file chooser, also quits the app after the dialog closes.").font(.caption).foregroundStyle(.secondary)
         Toggle("Allow Shift-click to force quit", isOn: Binding(get: { model.forceQuitEnabled }, set: { if $0 { confirmForce = true } else { model.forceQuitEnabled = false } }))
             .alert("Allow force quit?", isPresented: $confirmForce) {
@@ -144,7 +202,7 @@ private struct ScrollPane: View {
     var body: some View {
         Toggle("Enable middle scrolling", isOn: $model.enabled).font(.headline)
         Text(model.status).font(.caption).foregroundStyle(.secondary)
-        Text("Hold the wheel, then move away from where you pressed. Move farther to scroll faster. Return to the center to stop; release or press Escape to finish.").foregroundStyle(.secondary)
+        Text("Hold the wheel, then move away from where you pressed. Move farther to scroll faster. Return to the center to stop. Release or press Escape to finish.").foregroundStyle(.secondary)
         VStack(alignment: .leading, spacing: 5) {
             HStack { Text("Scroll speed"); Spacer(); Text("\(model.sensitivity, specifier: "%.1f")×").monospacedDigit().foregroundStyle(.secondary) }
             Slider(value: $model.sensitivity, in: ScrollSettings.sensitivityRange).accessibilityLabel("Scroll speed")
@@ -177,10 +235,15 @@ private struct ExceptionList: View {
             if exceptions.isEmpty { Text("No exceptions").font(.caption).foregroundStyle(.secondary) }
             ForEach(exceptions) { item in
                 HStack {
-                    Text(item.name).lineLimit(1).help(item.bundleID)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name).lineLimit(1).truncationMode(.middle)
+                        if exceptions.contains(where: { $0.name == item.name && !$0.matches(bundleID: item.bundleID) }) {
+                            Text(item.bundleID).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }.help(item.bundleID)
                     Spacer()
                     Button { exceptions.setExcluded(false, application: item) } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless).help("Remove \(item.name)").accessibilityLabel("Remove \(item.name)")
+                        .buttonStyle(.borderless).help("Remove \(item.name)").accessibilityLabel("Remove \(item.name), \(item.bundleID)")
                 }.font(.callout)
             }
         }

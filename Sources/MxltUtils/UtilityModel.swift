@@ -83,6 +83,13 @@ final class UtilityModel: ObservableObject {
         return "Ready"
     }
 
+    func hasAmbiguousName(_ app: AppException) -> Bool {
+        (quit.exclusions + scroll.exclusions).contains { $0.name == app.name && !$0.matches(bundleID: app.bundleID) }
+            || NSWorkspace.shared.runningApplications.contains {
+                $0.localizedName == app.name && $0.bundleIdentifier.map { !app.matches(bundleID: $0) } == true
+            }
+    }
+
     func start() {
         guard !started else { return }
         started = true

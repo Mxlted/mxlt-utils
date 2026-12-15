@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import MxltCore
 
 @main
 struct MxltUtilsApp: App {
@@ -12,27 +13,35 @@ struct MxltUtilsApp: App {
             Divider()
             Toggle("Quit on Close", isOn: Binding(get: { model.quit.enabled }, set: { model.quit.enabled = $0 }))
             Toggle("Middle scrolling", isOn: Binding(get: { model.scroll.enabled }, set: { model.scroll.enabled = $0 }))
+            if model.quit.enabled { Text("Quit on Close · \(model.quitStatus)") }
+            if model.scroll.enabled { Text("Middle scrolling · \(model.scroll.status)") }
             if let target = model.menuApplication {
                 Divider()
                 let app = target.exception
+                if model.hasAmbiguousName(app) { Text(app.bundleID) }
                 if target.protectedFromQuit {
                     Text("\(app.name) is always kept running")
                 } else {
                     Toggle("Keep \(app.name) running", isOn: Binding(
                         get: { model.quit.isExcluded(app.bundleID) },
                         set: { model.quit.exclusions.setExcluded($0, application: app) }
-                    ))
+                    )).disabled(model.quit.needsExceptionReview)
                 }
                 Toggle("Disable middle scrolling in \(app.name)", isOn: Binding(
                     get: { model.scroll.exclusions.contains(bundleID: app.bundleID) },
                     set: { model.scroll.exclusions.setExcluded($0, application: app) }
-                ))
+                )).disabled(model.scroll.needsExceptionReview)
             }
             Divider()
             Toggle("Pause all features", isOn: $model.paused)
-            if !model.system.accessibilityGranted && (model.quit.enabled || model.scroll.enabled) {
+            if model.accessNeeded {
                 Button("Allow Accessibility…") { model.system.requestAccessibility() }
             }
+            if model.accessNeeded || model.inputAccessNeedsRetry {
+                Button("Open Accessibility Settings…") { model.system.openAccessibilitySettings() }
+                Button("Check again") { model.refresh() }
+            }
+            if model.canRetry { Button("Retry monitoring") { model.retry() } }
             Button("Settings…") { delegate.showSettings() }.keyboardShortcut(",")
             Divider()
             Button("Quit mxlt-utils") { NSApp.terminate(nil) }.keyboardShortcut("q")
@@ -44,7 +53,8 @@ struct MxltUtilsApp: App {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let settingsName = "MxltUtilsSettings"
     private var window: NSWindow?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -56,7 +66,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) { UtilityModel.shared.refresh() }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showSettings(); return true }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationWillTerminate(_ notification: Notification) { UtilityModel.shared.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        savePlacement()
+        UtilityModel.shared.stop()
+    }
     func showSettings() {
         if window == nil {
             let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 570),
@@ -65,21 +78,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.minSize = NSSize(width: 640, height: 530)
             panel.isReleasedWhenClosed = false
             panel.contentViewController = NSHostingController(rootView: SettingsView(model: UtilityModel.shared))
-            Self.restoreSettingsFrame(of: panel, name: "MxltUtilsSettings")
+            Self.restoreSettingsFrame(of: panel, name: settingsName)
             window = panel
+            panel.delegate = self
+        } else if let window, !window.isVisible {
+            Self.restoreSettingsFrame(of: window, name: settingsName)
+        } else if let window {
+            Self.constrain(window, saved: SettingsPlacement(frame: window.frame, display: nil))
         }
         UtilityModel.shared.refresh()
         window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
 
-    static func restoreSettingsFrame(of window: NSWindow, name: NSWindow.FrameAutosaveName) {
-        let restored = window.setFrameUsingName(name)
-        window.setFrameAutosaveName(name)
-        let frame = window.frame
-        let contentTop = window.contentRect(forFrameRect: frame).maxY
-        let titleBar = NSRect(x: frame.minX, y: contentTop, width: frame.width, height: frame.maxY - contentTop)
-        if !restored || !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(titleBar) }) {
-            window.center()
+    private static var displays: [SettingsDisplay] {
+        NSScreen.screens.map {
+            let id = $0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            return SettingsDisplay(id: id?.uint32Value, visible: $0.visibleFrame)
         }
+    }
+
+    func windowDidMove(_ notification: Notification) { savePlacement() }
+    func windowDidEndLiveResize(_ notification: Notification) { savePlacement() }
+    func windowWillClose(_ notification: Notification) { savePlacement() }
+
+    private func savePlacement() {
+        guard let window, window.isVisible, !window.isMiniaturized else { return }
+        Self.saveSettingsFrame(of: window, name: settingsName)
+    }
+
+    static func saveSettingsFrame(of window: NSWindow, name: NSWindow.FrameAutosaveName,
+                                  defaults: UserDefaults = .standard) {
+        guard let display = SettingsPlacement.screen(for: window.frame, within: displays),
+              let data = try? JSONEncoder().encode(SettingsPlacement(frame: window.frame, display: display)) else { return }
+        defaults.set(data, forKey: name + ".placement")
+    }
+
+    static func restoreSettingsFrame(of window: NSWindow, name: NSWindow.FrameAutosaveName,
+                                     defaults: UserDefaults = .standard) {
+        let saved = defaults.data(forKey: name + ".placement").flatMap {
+            try? JSONDecoder().decode(SettingsPlacement.self, from: $0)
+        } ?? defaults.string(forKey: "NSWindow Frame " + name).flatMap(SettingsPlacement.init(legacy:))
+        // Register once, after reading the original coordinates. Do not ask AppKit
+        // to perform another screen-relative restoration via setFrameUsingName.
+        if window.frameAutosaveName != name { window.setFrameAutosaveName(name) }
+        constrain(window, saved: saved)
+    }
+
+    private static func constrain(_ window: NSWindow, saved: SettingsPlacement?) {
+        if let frame = saved?.restored(on: displays, minimum: window.minSize) {
+            if window.frame != frame { window.setFrame(frame, display: false) }
+        } else { window.center() }
     }
 }

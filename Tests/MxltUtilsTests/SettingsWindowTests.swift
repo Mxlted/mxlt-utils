@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import SwiftUI
 @testable import MxltUtils
 
 @MainActor
@@ -28,6 +29,39 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertEqual(restored.frameAutosaveName, name)
     }
 
+    func testExactUnshownWindowOnEveryAttachedDisplay() throws {
+        _ = NSApplication.shared
+        let screens = NSScreen.screens
+        XCTAssertFalse(screens.isEmpty)
+        for screen in screens {
+            let name = "Placement-\(UUID())"
+            let previous = window()
+            let next = window()
+            for panel in [previous, next] {
+                panel.styleMask.insert(.miniaturizable)
+                panel.minSize = NSSize(width: 640, height: 530)
+            }
+            defer {
+                next.setFrameAutosaveName("")
+                NSWindow.removeFrame(usingName: name)
+            }
+            let visible = screen.visibleFrame
+            let frame = NSRect(x: visible.minX + min(200, max(0, visible.width - 720)),
+                               y: visible.minY + min(160, max(0, visible.height - 610)),
+                               width: min(720, visible.width), height: min(610, visible.height))
+            previous.setFrame(frame, display: false)
+            previous.saveFrame(usingName: name)
+            AppDelegate.restoreSettingsFrame(of: next, name: name)
+            XCTAssertEqual(next.frame, frame)
+            let defaults = UserDefaults(suiteName: name)!
+            defer { defaults.removePersistentDomain(forName: name) }
+            AppDelegate.saveSettingsFrame(of: next, name: name, defaults: defaults)
+            next.center()
+            AppDelegate.restoreSettingsFrame(of: next, name: name, defaults: defaults)
+            XCTAssertEqual(next.frame, frame)
+        }
+    }
+
     func testCentersFirstWindowAndRecoversAnUnreachableSavedPosition() throws {
         let centered = window()
         let screens = NSScreen.screens
@@ -50,6 +84,58 @@ final class SettingsWindowTests: XCTestCase {
             if !hasSavedFrame { XCTAssertEqual(restored.frame, centered.frame) }
             let titleCenter = NSPoint(x: restored.frame.midX, y: restored.frame.maxY - 10)
             XCTAssertTrue(screens.contains { $0.visibleFrame.contains(titleCenter) })
+        }
+    }
+
+    func testAllPanesAtMinimumSizeInBothAppearances() throws {
+        _ = NSApplication.shared
+        let suite = "TestSettings.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let quit = QuitModel(defaults: defaults, readAccessibility: { false }, readLoginStatus: { .notRegistered })
+        let model = UtilityModel(defaults: defaults, quit: quit)
+        quit.enabled = true
+        quit.behavior = .everyWindow
+        model.scroll.enabled = true
+        let long = String(repeating: "Long name ", count: 12)
+        quit.exclusions = [AppException(bundleID: "org.test.a", name: long), AppException(bundleID: "org.test.b", name: long)]
+        model.scroll.exclusions = quit.exclusions
+        XCTAssertTrue(model.hasAmbiguousName(quit.exclusions[0]))
+        model.start()
+        defer { model.stop() }
+        XCTAssertTrue(model.accessNeeded)
+        XCTAssertFalse(model.canRetry)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            for section in SettingsSection.allCases {
+                let panel = window()
+                panel.isReleasedWhenClosed = false
+                panel.appearance = NSAppearance(named: appearance)
+                let host = NSHostingController(rootView: SettingsView(model: model, selection: section))
+                panel.contentViewController = host
+                panel.setFrame(NSRect(x: 0, y: 0, width: 640, height: 530), display: false)
+                let view = host.view
+                view.layoutSubtreeIfNeeded()
+                XCTAssertEqual(panel.frame.size, CGSize(width: 640, height: 530))
+                // fittingSize without a width proposes unlimited single-line text.
+                // Measure the SwiftUI layout under the actual minimum content proposal.
+                let size = host.sizeThatFits(in: view.bounds.size)
+                XCTAssertLessThanOrEqual(size.width, view.bounds.width)
+                XCTAssertLessThanOrEqual(size.height, view.bounds.height)
+                XCTAssertEqual(view.bounds.width, 640)
+                if section == .general {
+                    let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                        timestamp: 1, windowNumber: panel.windowNumber, context: nil, characters: "2",
+                        charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19))
+                    XCTAssertTrue(panel.performKeyEquivalent(with: key))
+                }
+                if let path = ProcessInfo.processInfo.environment["MXLT_UI_EVIDENCE"] {
+                    let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                    view.cacheDisplay(in: view.bounds, to: image)
+                    try image.representation(using: .png, properties: [:])?.write(to:
+                        URL(fileURLWithPath: path).appendingPathComponent("\(appearance.rawValue)-\(section).png"))
+                }
+                panel.close()
+            }
         }
     }
 }
