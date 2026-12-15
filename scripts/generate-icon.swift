@@ -9,7 +9,7 @@ guard CommandLine.arguments.count == 3,
 }
 // Fit the visible tile to the macOS icon grid. Source coordinates are in
 // AppKit points from the bottom left, including four pixels of edge coverage.
-let art = NSRect(x: 100, y: 90, width: 1038, height: 1052)
+let art = NSRect(x: 101, y: 101, width: 1037, height: 1039)
 let output = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 
