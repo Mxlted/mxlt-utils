@@ -22,21 +22,29 @@ struct MxltUtilsApp: App {
         }.menuBarExtraStyle(.menu)
     }
 
-    /// The silhouette of the folded ribbon on the app icon, drawn at menu-bar size.
+    /// Keep the cursor head and the three rounded arms distinct at menu-bar size.
     private static let menuMark: NSImage = {
-        let image = NSImage(size: NSSize(width: 21, height: 18), flipped: false) { _ in
-            let ribbon = NSBezierPath()
-            ribbon.lineWidth = 3.4
-            ribbon.lineCapStyle = .round
-            ribbon.lineJoinStyle = .round
-            ribbon.move(to: NSPoint(x: 2, y: 5))
-            ribbon.line(to: NSPoint(x: 7, y: 13))
-            ribbon.line(to: NSPoint(x: 12, y: 5))
-            ribbon.move(to: NSPoint(x: 10.5, y: 7.4))
-            ribbon.line(to: NSPoint(x: 14, y: 13))
-            ribbon.line(to: NSPoint(x: 19, y: 5))
-            NSColor.black.setStroke()
-            ribbon.stroke()
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            NSColor.black.set()
+            let cross = NSBezierPath()
+            cross.lineWidth = 3.4
+            cross.lineCapStyle = .round
+            cross.move(to: NSPoint(x: 5, y: 5))
+            cross.line(to: NSPoint(x: 14.4, y: 14.4))
+            cross.move(to: NSPoint(x: 3.8, y: 14.4))
+            cross.line(to: NSPoint(x: 14.4, y: 3.8))
+            cross.stroke()
+
+            let pointer = NSBezierPath()
+            pointer.move(to: NSPoint(x: 1.4, y: 1.4))
+            pointer.line(to: NSPoint(x: 8.1, y: 3.8))
+            pointer.line(to: NSPoint(x: 5.8, y: 5.2))
+            pointer.line(to: NSPoint(x: 3.3, y: 8.3))
+            pointer.close()
+            pointer.lineJoinStyle = .round
+            pointer.lineWidth = 0.9
+            pointer.fill()
+            pointer.stroke()
             return true
         }
         image.isTemplate = true

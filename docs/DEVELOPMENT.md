@@ -26,7 +26,7 @@ The scripts assemble and verify a private sibling, recheck the original destinat
 
 The script places caches in `.build/` and disables SwiftPM's build sandbox for the local bundle route; it does not disable macOS application protections. Xcode/SwiftPM output, test evidence, fixtures, and release artifacts remain ignored. Never commit credentials or signing material.
 
-Regenerate the Fold icon representations from `Resources/AppIcon-source.png` with `./scripts/generate-icon.sh`. The generator uses explicit bitmap dimensions for every standard and Retina size, preserving the approved artwork and transparency. The committed `.icns` and PNG make normal builds independent of icon generation. The menu bar uses a template image of the same folded ribbon and switches to a pause symbol when paused.
+Regenerate the app icon representations from `Resources/AppIcon-source.png` with `./scripts/generate-icon.sh`. The generator uses explicit bitmap dimensions for every standard and Retina size, preserving the artwork and transparency. The committed `.icns` and PNG make normal builds independent of icon generation. The menu bar uses a template image of the cursor and close cross and switches to a pause symbol when paused.
 
 ## Workflow
 

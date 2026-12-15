@@ -1,12 +1,15 @@
 import AppKit
 import Foundation
 
-// Generate every macOS icon representation from the approved Fold artwork.
+// Generate every macOS icon representation from the cursor and close-button artwork.
 // Explicit bitmap dimensions avoid depending on the build machine's display scale.
 guard CommandLine.arguments.count == 3,
       let source = NSImage(contentsOfFile: CommandLine.arguments[1]) else {
     fatalError("Usage: generate-icon.swift SOURCE.png OUTPUT.iconset")
 }
+// Fit the visible tile to the macOS icon grid. Source coordinates are in
+// AppKit points from the bottom left, including four pixels of edge coverage.
+let art = NSRect(x: 100, y: 90, width: 1038, height: 1052)
 let output = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 
@@ -21,8 +24,9 @@ func render(_ pixels: Int, _ filename: String) throws {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = context
     context.imageInterpolation = .high
-    source.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels),
-                from: .zero, operation: .copy, fraction: 1)
+    let inset = CGFloat(pixels) * 97 / 1024
+    let canvas = NSRect(x: 0, y: 0, width: pixels, height: pixels)
+    source.draw(in: canvas.insetBy(dx: inset, dy: inset), from: art, operation: .copy, fraction: 1)
     context.flushGraphics()
     NSGraphicsContext.restoreGraphicsState()
     guard let png = bitmap.representation(using: .png, properties: [:]) else {
