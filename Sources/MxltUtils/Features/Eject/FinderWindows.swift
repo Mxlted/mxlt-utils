@@ -41,12 +41,20 @@ struct FinderWindows: Sendable {
               let ids = property(UInt32(pID), of: windows),
               let folder = property(code("fvtg"), of: windows),
               let disk = property(code("cdis"), of: folder),
-              let urls = property(code("pURL"), of: disk),
-              let before = get(ids, from: target)?.map(\.int32Value),
-              let paths = get(urls, from: target)?.map(\.stringValue),
-              let after = get(ids, from: target)?.map(\.int32Value),
-              !finder.isTerminated else { return nil }
-        return validated(pid: finder.processIdentifier, before: before, paths: paths, after: after)
+              let urls = property(code("pURL"), of: disk) else { return nil }
+        let result = snapshot(pid: finder.processIdentifier,
+                              windowIDs: { get(ids, from: target)?.map(\.int32Value) },
+                              diskURLs: { get(urls, from: target)?.map(\.stringValue) })
+        return finder.isTerminated ? nil : result
+    }
+
+    static func snapshot(pid: pid_t, windowIDs: () -> [Int32]?, diskURLs: () -> [String?]?) -> FinderWindows? {
+        // With no windows, Finder returns an empty ID list but fails the nested
+        // disk query with errAENoSuchObject. Still confirm the empty list twice.
+        guard let before = windowIDs(),
+              let paths = before.isEmpty ? [] : diskURLs(),
+              let after = windowIDs() else { return nil }
+        return validated(pid: pid, before: before, paths: paths, after: after)
     }
 
     static func validated(pid: pid_t, before: [Int32], paths: [String?], after: [Int32]) -> FinderWindows? {

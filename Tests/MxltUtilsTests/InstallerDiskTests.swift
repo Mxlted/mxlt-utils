@@ -58,4 +58,18 @@ final class InstallerDiskTests: XCTestCase {
             XCTAssertNil(FinderWindows.validated(pid: 42, before: [1], paths: [bad], after: [1]))
         }
     }
+
+    func testLastFinderWindowClosesWithoutQueryingTheDiskOfANonexistentWindow() {
+        var reads = 0
+        let snapshot = FinderWindows.snapshot(pid: 42, windowIDs: { reads += 1; return [] }, diskURLs: {
+            XCTFail("Finder rejects the disk query when there are no windows")
+            return nil
+        })
+        XCTAssertEqual(snapshot?.volumes, [:])
+        XCTAssertEqual(reads, 2)
+        var ids: [[Int32]?] = [[], [7]]
+        XCTAssertNil(FinderWindows.snapshot(pid: 42, windowIDs: { ids.removeFirst() }, diskURLs: { nil }))
+        XCTAssertNil(FinderWindows.snapshot(pid: 42, windowIDs: { [7] }, diskURLs: { nil }))
+        XCTAssertNil(FinderWindows.snapshot(pid: 42, windowIDs: { nil }, diskURLs: { [] }))
+    }
 }
