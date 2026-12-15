@@ -26,7 +26,7 @@ for bundle in "$FIXTURE_BUNDLE_PATH" "$APP_BUNDLE_PATH"; do
   plist="$bundle/Contents/Info.plist"
   plutil -lint "$plist"
   binary="$bundle/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
-  lipo -verify_arch "$(uname -m)" "$binary"
+  lipo "$binary" -verify_arch "$(uname -m)"
   xcrun vtool -show-build "$binary" | grep 'minos 14.0'
 done
 "$FIXTURE_BUNDLE_PATH/Contents/MacOS/MxltUtilsFixture" --check-tab-dispatch
