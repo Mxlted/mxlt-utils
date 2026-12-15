@@ -165,7 +165,7 @@ final class UtilityModel: ObservableObject {
             self.scrollService.updateExclusions(self.scroll.excludedBundleIDs)
         }
         scrollService.onAuxiliaryPress = { [weak self] in self?.quitMonitor.cancelForAuxiliaryInput() }
-        scrollService.onMiddleClickBegan = { [weak self] in self?.quitMonitor.beginInterceptedMiddleClick($0) }
+        scrollService.onMiddleClickBegan = { [weak self] in self?.quitMonitor.beginInterceptedMiddleClick($0, pin: $1) }
         scrollService.onMiddleClickFinished = { [weak self] token, release in
             self?.quitMonitor.finishInterceptedMiddleClick(token, release: release)
         }

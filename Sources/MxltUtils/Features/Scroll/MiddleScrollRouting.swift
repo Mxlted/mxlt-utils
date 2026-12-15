@@ -84,7 +84,9 @@ enum MiddleScrollEventRouting {
 
 /// Pins an app-owned surface, including bookmark menus, popups and floating panels.
 /// Window level alone does not establish whether a native middle click is valid.
-struct MiddleScrollWindowSnapshot {
+struct MiddleScrollWindowSnapshot: Sendable {
+    let ownerPID: pid_t
+    let windowID: CGWindowID
     let bounds: CGRect
     let layer: Int
 
@@ -96,9 +98,16 @@ struct MiddleScrollWindowSnapshot {
               alpha.doubleValue.isFinite, alpha.doubleValue > 0,
               anchor.isFinite, let bounds = MiddleScrollWindowRouting.bounds(window),
               bounds.contains(CGPoint(x: anchor.x, y: anchor.y)) else { return nil }
+        self.ownerPID = processID
+        self.windowID = windowID
         self.bounds = bounds
         self.layer = layer.intValue
     }
+}
+
+struct IndicatorEvidence: Equatable, Sendable {
+    let id: CGWindowID
+    let bounds: CGRect
 }
 
 /// WindowServer metadata policy, exercised without capturing a screen or contacting a real app.
@@ -107,7 +116,7 @@ enum MiddleScrollWindowRouting {
 
     static func isValid(windows: [[String: Any]], processID: pid_t, windowID: CGWindowID,
                         initialBounds: CGRect, initialLayer: Int, anchor: ScrollPoint, ownProcessID: pid_t,
-                        systemCanvases: [pid_t: Int] = [:], displayBounds: [CGRect] = [],
+                        indicator: IndicatorEvidence? = nil, systemCanvases: [pid_t: Int] = [:], displayBounds: [CGRect] = [],
                         isCursorOwner: (pid_t) -> Bool = { _ in false },
                         hitProcessAtAnchor: () -> pid_t? = { nil }) -> Bool {
         let point = CGPoint(x: anchor.x, y: anchor.y)
@@ -131,7 +140,12 @@ enum MiddleScrollWindowRouting {
             }
             // Only our floating, non-interactive indicator is ignored. A normal settings window
             // covering the anchor cancels just like any other window or menu.
-            if ownerPID == ownProcessID && layer.intValue == Int(NSWindow.Level.floating.rawValue) { continue }
+            if ownerPID == ownProcessID {
+                guard let indicator, indicator.id != 0, number.int64Value == Int64(indicator.id),
+                      layer.intValue == Int(NSWindow.Level.floating.rawValue),
+                      bounds.size == CGSize(width: 28, height: 28), bounds == indicator.bounds else { return false }
+                continue
+            }
             guard number.int64Value == Int64(windowID), ownerPID == processID,
                   bounds == initialBounds, layer.intValue == initialLayer else { return false }
             return !needsSystemHit || hitProcessAtAnchor() == processID

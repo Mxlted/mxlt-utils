@@ -8,7 +8,7 @@ import QuartzCore
 class MiddleScrollService {
     static let syntheticEventTag = MiddleScrollEventRouting.syntheticTag
     var onAuxiliaryPress: (() -> Void)?
-    var onMiddleClickBegan: ((CGEvent) -> UInt64?)?
+    var onMiddleClickBegan: ((CGEvent, MiddleScrollWindowSnapshot) -> UInt64?)?
     var onMiddleClickFinished: ((UInt64, CGEvent?) -> Void)?
     var onMiddleClickMoved: ((UInt64, CGPoint) -> Void)?
     var onFailure: (() -> Void)?
@@ -19,22 +19,55 @@ class MiddleScrollService {
     private var source: CFRunLoopSource?
     private var timer: Timer?
     private var displayLink: CADisplayLink?
+    private var lastDisplayCheck: TimeInterval?
     private var observers: [NSObjectProtocol] = []
     private var screenObserver: NSObjectProtocol?
     private var readSettings: () -> ScrollSettings = { ScrollSettings() }
     private var exclusions: Set<String> = []
     private var enabled = false
     private var eligibleProcesses: Set<pid_t> = []
+    private var applications: [pid_t: NSRunningApplication] = [:]
+    private struct Pin {
+        let window: MiddleScrollWindowSnapshot
+        let app: NSRunningApplication?
+    }
+    private var pin: Pin?
+    private struct Replay {
+        let generation: UInt64
+        let sequence: MiddleScrollSequence
+        let pin: Pin
+        let prepared: MiddleScrollTarget?
+        let release: CGEvent
+        let releasedAt: TimeInterval
+        let receipt: UInt64?
+        let deadZone: Double
+
+        func fresh(at now: TimeInterval) -> Bool {
+            let age = now - releasedAt
+            return age.isFinite && (0...0.25).contains(age)
+        }
+    }
+    private var replay: Replay?
+    var hasPendingReplay: Bool { replay != nil }
+    var isDraining: Bool { !enabled && sequence != nil }
+    var hasTap: Bool { permissionWatchdog != nil }
+    private var timing = InputTiming()
+    private var trusted: () -> Bool = { AXIsProcessTrusted() }
+    private var buttonDown: () -> Bool = { CGEventSource.buttonState(.combinedSessionState, button: .center) }
+    private var readWindow: (MiddleScrollSequence) -> MiddleScrollWindowSnapshot? = { $0.pinWindow() }
+    private var resolve: @MainActor (MiddleScrollSequence, MiddleScrollWindowSnapshot, NSRunningApplication?, Set<String>) -> MiddleScrollTarget? = MiddleScrollTarget.resolve
+    private var makeEvent = MiddleScrollEventRouting.replayEvent
+    private var automaticFrames = true
     private var retryUsed = false
     private var gesture = ScrollGesture()
     private var sequence: MiddleScrollSequence?
     private var middleClickToken: UInt64?
     private var target: MiddleScrollTarget?
-    private var generation: UInt64 = 0
+    private(set) var generation: UInt64 = 0
     private var validationWork: DispatchWorkItem?
     private var frameClock = ScrollFrameClock()
     private var missingReleaseSince: TimeInterval?
-    private let worker = DispatchQueue(label: "com.mxlted.mxlt-utils.scroll-target", qos: .userInteractive)
+    private var worker = DispatchQueue(label: "com.mxlted.mxlt-utils.scroll-target", qos: .userInteractive)
     private var indicator: MiddleScrollIndicator?
     private var indicatorVisible = false
 #if DEBUG
@@ -127,7 +160,7 @@ class MiddleScrollService {
     }
 
     func stop() {
-        guard AXIsProcessTrusted(), permissionWatchdog?.allowsInput != false else {
+        guard trusted(), permissionWatchdog?.allowsInput != false else {
             stopImmediately()
             return
         }
@@ -183,11 +216,13 @@ class MiddleScrollService {
     }
 
     private func cancel(reason: String) {
+        cancelReplay()
         discardMiddleClick()
         if sequence != nil, gesture.phase != .cancelled { debugLog("cancel: \(reason)") }
         generation &+= 1
         cancelValidationWork()
         target = nil
+        pin = nil
         stopDisplayLink()
         frameClock.reset()
         hideIndicator()
@@ -200,7 +235,34 @@ class MiddleScrollService {
         }
     }
 
-    private func handle(_ type: CGEventType, event: CGEvent) -> Bool {
+    init() {}
+
+    /// In-memory event source with a supplied permission gate, no event tap installed.
+    init(gate: InputTapPermissionWatchdog, eligible: Set<pid_t>,
+         worker: DispatchQueue = DispatchQueue(label: "test.scroll"),
+         timing: InputTiming = InputTiming(), trusted: @escaping () -> Bool = { true },
+         buttonDown: @escaping () -> Bool = { true },
+         readWindow: @escaping (MiddleScrollSequence) -> MiddleScrollWindowSnapshot? = { $0.pinWindow() },
+         resolve: @escaping @MainActor (MiddleScrollSequence, MiddleScrollWindowSnapshot, NSRunningApplication?, Set<String>) -> MiddleScrollTarget? = MiddleScrollTarget.resolve,
+         makeEvent: @escaping (CGEvent, CGEvent, pid_t, CGWindowID, ScrollPoint) -> CGEvent? = MiddleScrollEventRouting.replayEvent,
+         post: @escaping (CGEvent, pid_t) -> Void) {
+        self.worker = worker
+        self.timing = timing
+        self.trusted = trusted
+        self.buttonDown = buttonDown
+        self.readWindow = readWindow
+        self.resolve = resolve
+        self.makeEvent = makeEvent
+        automaticFrames = false
+        permissionWatchdog = gate
+        eligibleProcesses = eligible
+        enabled = true
+        self.post = post
+    }
+
+    private var post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }
+
+    func handle(_ type: CGEventType, event: CGEvent) -> Bool {
         // The watchdog can detach from its queue even while this run loop is busy.
         // Any callback already queued after revocation must pass input through.
         guard permissionWatchdog?.allowsInput == true else { return false }
@@ -212,6 +274,13 @@ class MiddleScrollService {
             return false
         }
         guard event.getIntegerValueField(.eventSourceUserData) != Self.syntheticEventTag else { return false }
+        if type != .otherMouseDown, sequence == nil, replay == nil, middleClickToken == nil { return false }
+        if let replay, type == .mouseMoved || type == .otherMouseDragged {
+            let anchor = replay.sequence.anchor
+            let distance = hypot(event.location.x - anchor.x, event.location.y - anchor.y)
+            if !distance.isFinite || distance > replay.deadZone { cancelReplay() }
+            return false
+        }
         if type == .flagsChanged {
             cancel(reason: "modifier changed")
             return false
@@ -232,6 +301,7 @@ class MiddleScrollService {
             return false
         }
         if type == .otherMouseDown {
+            cancelReplay()
             discardMiddleClick()
             onAuxiliaryPress?() // Must run before suppression, independently of target validation.
             // Even an excluded or otherwise uncaptured press supersedes an older queued click.
@@ -248,6 +318,7 @@ class MiddleScrollService {
             else { debugLog("down bypass: native identity unavailable"); return false }
             guard eligibleProcesses.contains(sequence.processID)
             else { debugLog("down bypass: ineligible process"); return false }
+            guard let snapshot = readWindow(sequence) else { return false }
             guard gesture.begin(at: sequence.anchor, timestamp: sequence.timestamp, settings: readSettings())
             else { debugLog("down bypass: invalid gesture"); return false }
             debugLog("down captured")
@@ -256,13 +327,14 @@ class MiddleScrollService {
             debugStaleValidationReported = false
 #endif
             self.sequence = sequence
-            middleClickToken = onMiddleClickBegan?(event)
+            pin = Pin(window: snapshot, app: applications[sequence.processID])
+            middleClickToken = onMiddleClickBegan?(event, snapshot)
             missingReleaseSince = nil
             target = nil
             generation &+= 1
             let token = generation
             ensureTimer()
-            // Native metadata is copied in the callback. App/window lookups happen afterwards.
+            // Display, process and coverage checks are deferred. Never recapture the initial geometry.
             DispatchQueue.main.async { [weak self] in self?.prepareTarget(sequence, generation: token) }
             return true
         }
@@ -280,39 +352,24 @@ class MiddleScrollService {
             let release = event.copy()
             let point = ScrollPoint(x: event.location.x, y: event.location.y)
             let timestamp = TimeInterval(event.timestamp) / 1_000_000_000
+            let deadZone = gesture.settings.deadZone
             let disposition = gesture.release(at: point, timestamp: timestamp, targetIsValid: enabled)
-            debugLog("release: \(disposition)")
-            let pinnedTarget = target
+            let receipt = middleClickToken
+            let pin = self.pin
+            let prepared = target
             generation &+= 1
-            let token = generation
             self.sequence = nil
+            self.pin = nil
+            middleClickToken = nil
             target = nil
+            missingReleaseSince = nil
             cancelValidationWork()
-            gesture.reset()
-            if disposition == .replayClick, let release {
-                // Revalidate at replay time. Never post a delayed click into a changed target.
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    guard token == self.generation, self.enabled else { self.debugLog("replay cancelled before validation"); return }
-                    let resolved = pinnedTarget ?? MiddleScrollTarget(sequence: sequence, exclusions: self.exclusions)
-                    guard let resolved, resolved.applicationIsValid else { self.debugLog("replay target unavailable"); return }
-                    let work = DispatchWorkItem { [weak self] in
-                        let valid = resolved.windowIsValid()
-                        DispatchQueue.main.async {
-                            guard let self else { return }
-                            guard token == self.generation, self.enabled else { self.debugLog("replay superseded"); return }
-                            self.validationWork = nil
-                            guard valid else { self.debugLog("replay window validation failed"); return }
-                            guard ProcessInfo.processInfo.systemUptime - timestamp <= 0.25 else { self.debugLog("replay expired"); return }
-                            guard resolved.applicationIsValid else { self.debugLog("replay app invalid"); return }
-                            self.debugLog("replay validated")
-                            self.replay(down: sequence.down, up: release, target: resolved)
-                        }
-                    }
-                    self.validationWork = work
-                    self.worker.async(execute: work)
-                }
-            } else { discardMiddleClick() }
+            if disposition == .replayClick, let release, let pin {
+                let pending = Replay(generation: generation, sequence: sequence, pin: pin, prepared: prepared,
+                                     release: release, releasedAt: timestamp, receipt: receipt, deadZone: deadZone)
+                replay = pending
+                scheduleReplay(pending.generation)
+            } else if let receipt { onMiddleClickFinished?(receipt, nil) }
             removeTapIfIdle()
             return true
         }
@@ -323,9 +380,11 @@ class MiddleScrollService {
         if let token = middleClickToken { onMiddleClickMoved?(token, point) }
         let activated = gesture.move(to: ScrollPoint(x: point.x, y: point.y))
         if activated || gesture.velocity == .zero { frameClock.reset() }
+        if gesture.phase == .cancelled { cancel(reason: "invalid pointer"); return }
         guard activated, let sequence else { return }
         discardMiddleClick()
         debugLog("gesture activated")
+        guard automaticFrames else { return }
         let token = generation
         DispatchQueue.main.async { [weak self] in
             guard let self, token == self.generation, self.gesture.phase == .scrolling else { return }
@@ -335,7 +394,7 @@ class MiddleScrollService {
 
     private func prepareTarget(_ sequence: MiddleScrollSequence, generation token: UInt64) {
         guard token == generation, self.sequence != nil, enabled else { return }
-        guard let target = MiddleScrollTarget(sequence: sequence, exclusions: exclusions) else {
+        guard let pin, let target = resolve(sequence, pin.window, pin.app, exclusions), target.applicationIsValid else {
             // A vanished/ambiguous target cannot safely receive either half of the gesture.
             debugLog("target preparation failed")
             cancel(reason: "target unavailable")
@@ -348,11 +407,14 @@ class MiddleScrollService {
     }
 
     private func ensureTimer() {
-        guard timer == nil else { return }
+        guard automaticFrames, timer == nil else { return }
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                // Keep button/permission cleanup alive even if display callbacks pause.
+                // A recent display frame already checked the button and trust. Keep the
+                // fallback armed if the display stops delivering frames.
+                if self.displayLink != nil, let last = self.lastDisplayCheck,
+                   (0..<(1.0 / 60)).contains(self.timing.now() - last) { return }
                 self.tick(initialInterval: self.displayLink == nil ? 1.0 / 60 : 0)
             }
         }
@@ -361,7 +423,7 @@ class MiddleScrollService {
     }
 
     private func startDisplayLink(at anchor: ScrollPoint) {
-        guard gesture.settings.smooth, displayLink == nil else { return }
+        guard automaticFrames, gesture.settings.smooth, displayLink == nil else { return }
         // Use Quartz display bounds, matching the captured anchor even on screens
         // above or left of the main display. Do not follow the moving pointer.
         let point = CGPoint(x: anchor.x, y: anchor.y)
@@ -371,6 +433,7 @@ class MiddleScrollService {
         }) else { return } // The existing timer is the fallback.
         let receiver = ScrollDisplayReceiver { [weak self] link in
             guard let self, self.displayLink === link else { return }
+            self.lastDisplayCheck = self.timing.now()
             self.tick(initialInterval: link.duration > 0 ? link.duration : 1.0 / 60)
         }
         let link = screen.displayLink(target: receiver, selector: #selector(ScrollDisplayReceiver.frame(_:)))
@@ -384,6 +447,7 @@ class MiddleScrollService {
     private func stopDisplayLink() {
         displayLink?.invalidate()
         displayLink = nil
+        lastDisplayCheck = nil
     }
 
     private func stopTimer() {
@@ -393,16 +457,16 @@ class MiddleScrollService {
         frameClock.reset()
     }
 
-    private func tick(initialInterval: TimeInterval) {
+    func tick(initialInterval: TimeInterval) {
         guard sequence != nil else { stopTimer(); return }
-        guard permissionWatchdog?.allowsInput == true, AXIsProcessTrusted() else {
+        guard permissionWatchdog?.allowsInput == true, trusted() else {
             permissionLost()
             return
         }
         // Recovers from a lost native up, including session transitions. The tap normally handles
         // up synchronously; this check never creates a replay or synthetic button release.
-        let now = ProcessInfo.processInfo.systemUptime
-        guard CGEventSource.buttonState(.combinedSessionState, button: .center) else {
+        let now = timing.now()
+        guard buttonDown() else {
             frameClock.reset()
             // HID state can change before the queued up reaches this run loop. Stop scrolling
             // immediately, but give that matching up a short drain interval before teardown.
@@ -416,27 +480,28 @@ class MiddleScrollService {
             return
         }
         missingReleaseSince = nil
+        // Once consumed, continue checking coverage in the center. A transient
+        // replacement here must cancel even if it goes away before motion resumes.
         guard enabled, gesture.phase == .scrolling, initialInterval > 0 else { return }
         validateAndScroll(generation: generation, initialInterval: initialInterval)
     }
 
     private func validateAndScroll(generation token: UInt64, initialInterval: TimeInterval) {
-        guard validationWork == nil, let target, target.applicationIsValid else {
-            if target != nil, !target!.applicationIsValid { cancel(reason: "target app invalid") }
-            return
-        }
-        let requestedAt = ProcessInfo.processInfo.systemUptime
+        guard validationWork == nil, let target else { return }
+        guard target.applicationIsValid else { cancel(reason: "target app invalid"); return }
+        let requestedAt = timing.now()
+        let indicator = indicatorVisible ? self.indicator?.evidence : nil
         let work = DispatchWorkItem { [weak self] in
-            let valid = target.windowIsValid()
+            let valid = target.windowIsValid(indicator)
             DispatchQueue.main.async {
                 guard let self, token == self.generation else { return }
                 self.validationWork = nil
+                guard indicator == (self.indicatorVisible ? self.indicator?.evidence : nil) else { return }
                 guard valid, target.applicationIsValid else { self.debugLog("active window validation failed"); self.cancel(reason: "target window invalid"); return }
                 guard self.enabled, self.gesture.phase == .scrolling, initialInterval > 0,
                       self.missingReleaseSince == nil,
-                      CGEventSource.buttonState(.combinedSessionState, button: .center),
-                      AXIsProcessTrusted() else { return }
-                guard ProcessInfo.processInfo.systemUptime - requestedAt < 0.1 else {
+                      self.buttonDown(), self.trusted() else { return }
+                guard (0..<0.1).contains(self.timing.now() - requestedAt) else {
                     self.frameClock.reset()
 #if DEBUG
                     if !self.debugStaleValidationReported {
@@ -449,8 +514,9 @@ class MiddleScrollService {
                 // Re-read current intent after validation; dead-zone return and cancellation
                 // clear both smoothing and fractional travel before any event can be posted.
                 guard self.gesture.velocity != .zero else { self.frameClock.reset(); return }
-                let elapsed = self.frameClock.advance(at: ProcessInfo.processInfo.systemUptime,
+                let elapsed = self.frameClock.advance(at: self.timing.now(),
                                                       initialInterval: initialInterval)
+                guard elapsed > 0 else { return }
                 let delta = self.gesture.scrollDelta(elapsed: elapsed)
                 self.postScroll(delta: delta, target: target)
             }
@@ -481,30 +547,62 @@ class MiddleScrollService {
 #endif
             return
         }
-        guard permissionWatchdog?.performIfAllowed({ event.postToPid(target.processID); return true }) == true else { return }
+        guard permissionWatchdog?.performIfAllowed({ post(event, target.processID); return true }) == true else { return }
 #if DEBUG
         if !debugEmissionReported { debugEmissionReported = true; debugLog("scroll posted") }
 #endif
     }
 
-    private func replay(down: CGEvent, up: CGEvent, target: MiddleScrollTarget) {
-        defer { discardMiddleClick() }
-        guard permissionWatchdog?.allowsInput == true, AXIsProcessTrusted() else { permissionLost(); return }
-        guard let replayedDown = MiddleScrollEventRouting.replayEvent(down, template: down, processID: target.processID,
-                                                            windowID: target.windowID, anchor: target.anchor),
-              let replayedUp = MiddleScrollEventRouting.replayEvent(up, template: down, processID: target.processID,
-                                                          windowID: target.windowID, anchor: target.anchor) else { return }
-        // Posting both in the same run-loop turn preserves pairing; never send down while waiting.
-        guard permissionWatchdog?.performIfAllowed({
-            replayedDown.postToPid(target.processID)
-            replayedUp.postToPid(target.processID)
-            return true
-        }) == true else { return }
-        if let token = middleClickToken {
-            middleClickToken = nil
-            onMiddleClickFinished?(token, up)
+    private func scheduleReplay(_ token: UInt64) {
+        guard let pending = replay, pending.fresh(at: timing.now()) else { completeReplay(token); return }
+        timing.schedule(pending.releasedAt + 0.25 - timing.now()) { [weak self] in self?.completeReplay(token) }
+        DispatchQueue.main.async { [weak self] in self?.validateReplay(token) }
+    }
+
+    private func validateReplay(_ token: UInt64) {
+        guard let pending = replay, pending.generation == token else { return }
+        guard enabled, pending.fresh(at: timing.now()), permissionWatchdog?.allowsInput == true,
+              let target = pending.prepared ?? resolve(pending.sequence, pending.pin.window, pending.pin.app, exclusions),
+              target.applicationIsValid else { completeReplay(token); return }
+        let released = pending.releasedAt
+        let now = timing.now
+        let work = DispatchWorkItem { [weak self] in
+            let valid = (0...0.25).contains(now() - released) && target.windowIsValid(nil)
+            DispatchQueue.main.async {
+                self?.completeReplay(token, validated: valid ? target : nil)
+            }
         }
-        debugLog("replay pair posted")
+        validationWork = work
+        worker.async(execute: work)
+    }
+
+    private func cancelReplay() {
+        if let token = replay?.generation { completeReplay(token) }
+    }
+
+    /// Take the matching receipt before calling out. Late checks and timers cannot
+    /// take a replacement, and all failures complete with no original release.
+    private func completeReplay(_ token: UInt64, validated target: MiddleScrollTarget? = nil) {
+        guard let pending = replay, pending.generation == token else { return }
+        replay = nil
+        cancelValidationWork()
+        var posted = false
+        defer {
+            if let receipt = pending.receipt { onMiddleClickFinished?(receipt, posted ? pending.release : nil) }
+        }
+        guard let target, enabled, token == generation, pending.fresh(at: timing.now()),
+              target.applicationIsValid else { return }
+        guard let gate = permissionWatchdog, gate.allowsInput, trusted() else { permissionLost(); return }
+        let down = pending.sequence.down
+        guard let first = makeEvent(down, down, target.processID, target.windowID, target.anchor),
+              let second = makeEvent(pending.release, down, target.processID, target.windowID, target.anchor),
+              target.applicationIsValid, enabled, token == generation else { return }
+        posted = gate.performIfAllowed {
+            guard pending.fresh(at: timing.now()) else { return false }
+            post(first, target.processID)
+            post(second, target.processID)
+            return true
+        }
     }
 
     private func discardMiddleClick() {
@@ -514,7 +612,9 @@ class MiddleScrollService {
     }
 
     private func finishSequence() {
+        cancelReplay()
         discardMiddleClick()
+        pin = nil
         generation &+= 1
         sequence = nil
         missingReleaseSince = nil
@@ -543,10 +643,12 @@ class MiddleScrollService {
     }
 
     private func refreshEligibleProcesses() {
+        applications.removeAll()
         eligibleProcesses = Set(NSWorkspace.shared.runningApplications.compactMap { app in
             guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
                   app.activationPolicy == .regular, !app.isTerminated,
                   let bundleID = app.bundleIdentifier, !exclusions.contains(bundleID.lowercased()) else { return nil }
+            applications[app.processIdentifier] = app
             return app.processIdentifier
         })
     }
@@ -571,6 +673,8 @@ class MiddleScrollService {
         }
     }
     private func removeObservers() {
+        applications.removeAll()
+        eligibleProcesses.removeAll()
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         observers.removeAll()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
@@ -587,148 +691,5 @@ class MiddleScrollService {
         if indicator == nil { indicator = MiddleScrollIndicator() }
         indicatorVisible = true
         indicator?.show(at: point)
-    }
-}
-
-/// CADisplayLink retains its receiver; the callback captures the service weakly.
-@MainActor
-private final class ScrollDisplayReceiver: NSObject {
-    private let callback: (CADisplayLink) -> Void
-
-    init(callback: @escaping (CADisplayLink) -> Void) { self.callback = callback }
-
-    @objc func frame(_ link: CADisplayLink) { callback(link) }
-}
-
-/// Captures only original native routing evidence. Missing metadata leaves input untouched.
-private struct MiddleScrollSequence {
-    let down: CGEvent
-    let processID: pid_t
-    let windowID: CGWindowID
-    let anchor: ScrollPoint
-    let timestamp: TimeInterval
-
-    init?(event: CGEvent) {
-        let pid = event.getIntegerValueField(.eventTargetUnixProcessID)
-        let handler = event.getIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent)
-        let window = handler > 0 ? handler : event.getIntegerValueField(.mouseEventWindowUnderMousePointer)
-        guard pid > 1, pid <= Int64(Int32.max), pid != Int64(ProcessInfo.processInfo.processIdentifier),
-              window > 0, window <= Int64(UInt32.max), let copy = event.copy() else { return nil }
-        down = copy
-        processID = pid_t(pid)
-        windowID = CGWindowID(window)
-        anchor = ScrollPoint(x: event.location.x, y: event.location.y)
-        timestamp = TimeInterval(event.timestamp) / 1_000_000_000
-    }
-}
-
-private final class MiddleScrollTarget: @unchecked Sendable {
-    let application: NSRunningApplication
-    let bundleID: String
-    let processID: pid_t
-    let windowID: CGWindowID
-    let anchor: ScrollPoint
-    private let initialBounds: CGRect
-    private let initialLayer: Int
-    private let systemCanvases: [pid_t: Int]
-    private let displayBounds: [CGRect]
-
-    @MainActor
-    init?(sequence: MiddleScrollSequence, exclusions: Set<String>) {
-        guard let app = NSRunningApplication(processIdentifier: sequence.processID),
-              let bundle = app.bundleIdentifier, !exclusions.contains(bundle.lowercased()),
-              !app.isTerminated, !app.isHidden, app.isFinishedLaunching, app.activationPolicy == .regular,
-              let window = Self.window(sequence.windowID),
-              let snapshot = MiddleScrollWindowSnapshot(window: window, processID: sequence.processID,
-                                                        windowID: sequence.windowID, anchor: sequence.anchor) else { return nil }
-        application = app
-        bundleID = bundle
-        processID = sequence.processID
-        windowID = sequence.windowID
-        anchor = sequence.anchor
-        initialBounds = snapshot.bounds
-        initialLayer = snapshot.layer
-        var canvases: [pid_t: Int] = [:]
-        for (bundleID, layer) in ["com.apple.dock": 20, "com.apple.notificationcenterui": 21] {
-            let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-                .filter { !$0.isTerminated }
-            if running.count == 1 { canvases[running[0].processIdentifier] = layer }
-        }
-        systemCanvases = canvases
-        let screens = NSScreen.screens
-        let top = screens.first?.frame.maxY ?? 0
-        displayBounds = screens.map { screen in
-            CGRect(x: screen.frame.minX, y: top - screen.frame.maxY,
-                   width: screen.frame.width, height: screen.frame.height)
-        }
-    }
-
-    @MainActor var applicationIsValid: Bool {
-        !application.isTerminated && !application.isHidden && application.processIdentifier == processID &&
-        application.bundleIdentifier == bundleID && application.isFinishedLaunching &&
-        NSRunningApplication(processIdentifier: processID) == application
-    }
-
-    func windowIsValid() -> Bool {
-        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
-        return MiddleScrollWindowRouting.isValid(windows: windows, processID: processID,
-                                                windowID: windowID, initialBounds: initialBounds,
-                                                initialLayer: initialLayer,
-                                                anchor: anchor, ownProcessID: ProcessInfo.processInfo.processIdentifier,
-                                                systemCanvases: systemCanvases, displayBounds: displayBounds,
-                                                isCursorOwner: MiddleScrollCursorOwner.isWindowServer,
-                                                hitProcessAtAnchor: hitProcessAtAnchor)
-    }
-
-    private func hitProcessAtAnchor() -> pid_t? {
-        let system = AXUIElementCreateSystemWide()
-        guard AXUIElementSetMessagingTimeout(system, 0.12) == .success else { return nil }
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(anchor.x), Float(anchor.y), &hit) == .success,
-              let hit else { return nil }
-        var owner: pid_t = 0
-        guard AXUIElementGetPid(hit, &owner) == .success else { return nil }
-        return owner
-    }
-
-    private static func window(_ id: CGWindowID) -> [String: Any]? {
-        (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first
-    }
-}
-
-@MainActor
-private final class MiddleScrollIndicator {
-    private let panel: NSPanel
-    init() {
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 28, height: 28),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.animationBehavior = .none
-        panel.ignoresMouseEvents = true
-        panel.setAccessibilityElement(false)
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.contentView = IndicatorView(frame: panel.contentRect(forFrameRect: panel.frame))
-    }
-    func show(at point: ScrollPoint) {
-        guard let main = NSScreen.screens.first else { return }
-        panel.setFrameOrigin(NSPoint(x: point.x - 14, y: main.frame.maxY - point.y - 14))
-        panel.orderFrontRegardless()
-    }
-    func hide() { panel.orderOut(nil) }
-
-    private final class IndicatorView: NSView {
-        override func draw(_ dirtyRect: NSRect) {
-            NSColor.windowBackgroundColor.withAlphaComponent(0.88).setFill()
-            NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).fill()
-            NSColor.labelColor.withAlphaComponent(0.7).setStroke()
-            let cross = NSBezierPath()
-            cross.lineWidth = 1.5
-            cross.move(to: NSPoint(x: 14, y: 7)); cross.line(to: NSPoint(x: 14, y: 21))
-            cross.move(to: NSPoint(x: 7, y: 14)); cross.line(to: NSPoint(x: 21, y: 14))
-            cross.stroke()
-        }
     }
 }

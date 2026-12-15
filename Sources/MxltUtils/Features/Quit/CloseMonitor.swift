@@ -298,11 +298,11 @@ final class CloseMonitor {
     /// The scroll filter forwards the original down before suppressing it. Its generation
     /// receipt is completed only after that exact short-click pair has actually been posted.
     /// Synthetic event tags remain ignored by the passive tap.
-    func beginInterceptedMiddleClick(_ event: CGEvent) -> UInt64? {
+    func beginInterceptedMiddleClick(_ event: CGEvent, pin: MiddleScrollWindowSnapshot? = nil) -> UInt64? {
         guard model.monitorRunning, model.effectiveEnabled, model.additionalCloseMethods,
               !CloseMonitorInput.isSynthetic(event), event.type == .otherMouseDown,
               CloseMonitorInput.pointerButton(event.type, event: event) == 2 else { return nil }
-        handle(.otherMouseDown, event: event, intercepted: true)
+        handle(.otherMouseDown, event: event, intercepted: true, pin: pin)
         return attempt?.gesture == nil ? nil : generation
     }
 
@@ -457,7 +457,7 @@ final class CloseMonitor {
                                                   at: timing.now()) == true
     }
 
-    func handle(_ type: CGEventType, event: CGEvent, intercepted: Bool = false) {
+    func handle(_ type: CGEventType, event: CGEvent, intercepted: Bool = false, pin: MiddleScrollWindowSnapshot? = nil) {
         guard let button = CloseMonitorInput.pointerButton(type, event: event) else { return }
         // CGEvent already uses the same top-left global display coordinates as Accessibility.
         let point = event.location
@@ -475,7 +475,11 @@ final class CloseMonitor {
             invalidate(replenishShortcutCandidate: false)
             clearShortcutCandidate()
             // Read only this stamped ID while a fast close can still identify its owner.
-            let owner = windowOwner(eventWindow)
+            let owner: Int64?
+            if let pin {
+                guard intercepted, Int64(pin.windowID) == eventWindow, Int64(pin.ownerPID) == targetValue else { return }
+                owner = Int64(pin.ownerPID)
+            } else { owner = windowOwner(eventWindow) }
             var hostedPanelIdentity: HostedPanelEventIdentity?
             let directIdentity = EventIdentity(nativeProcessID: targetValue, eventWindowID: eventWindow,
                                                windowOwnerProcessID: owner)

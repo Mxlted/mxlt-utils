@@ -106,8 +106,26 @@ final class MiddleScrollRoutingTests: XCTestCase {
         XCTAssertFalse(valid([window(id: 8, owner: 43, layer: 24), window()]))
     }
 
-    func testNoninteractiveIndicatorAndTransparentWindowsDoNotRedirectTarget() {
-        XCTAssertTrue(valid([window(id: 8, owner: 99, layer: Int(NSWindow.Level.floating.rawValue)), window()]))
+    func testOnlyLiveIndicatorAtExactGeometryCanBeSkipped() {
+        let frame = CGRect(x: anchor.x - 14, y: anchor.y - 14, width: 28, height: 28)
+        let floating = Int(NSWindow.Level.floating.rawValue)
+        let evidence = IndicatorEvidence(id: 8, bounds: frame)
+        func matches(_ overlay: [String: Any], _ info: IndicatorEvidence?) -> Bool {
+            MiddleScrollWindowRouting.isValid(windows: [overlay, window()], processID: 42, windowID: 7,
+                initialBounds: bounds, initialLayer: 0, anchor: anchor, ownProcessID: 99, indicator: info)
+        }
+        let live = window(id: 8, owner: 99, frame: frame, layer: floating)
+        XCTAssertTrue(matches(live, evidence))
+        XCTAssertFalse(matches(live, nil))
+        XCTAssertFalse(matches(live, IndicatorEvidence(id: 9, bounds: frame)))
+        XCTAssertFalse(matches(live, IndicatorEvidence(id: 8, bounds: frame.offsetBy(dx: 1, dy: 0))))
+        XCTAssertFalse(matches(window(id: 8, owner: 99, frame: frame), evidence))
+        XCTAssertFalse(matches(window(id: 8, owner: 41, frame: frame, layer: floating), evidence))
+        XCTAssertFalse(matches(window(id: 8, owner: 99, layer: floating), IndicatorEvidence(id: 8, bounds: bounds)))
+    }
+
+    func testFloatingCoverCancelsAndTransparentWindowsDoNotRedirectTarget() {
+        XCTAssertFalse(valid([window(id: 8, owner: 99, layer: Int(NSWindow.Level.floating.rawValue)), window()]))
         XCTAssertTrue(valid([window(id: 8, owner: 43, alpha: 0), window()]))
     }
 
