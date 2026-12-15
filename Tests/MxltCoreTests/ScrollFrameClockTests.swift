@@ -43,5 +43,7 @@ final class ScrollFrameClockTests: XCTestCase {
         XCTAssertEqual(clock.advance(at: 2, initialInterval: 1.0 / 60), 1.0 / 60)
         XCTAssertEqual(clock.advance(at: 2, initialInterval: 1.0 / 60), 0)
         XCTAssertEqual(clock.advance(at: 1, initialInterval: 1.0 / 60), 0)
+        XCTAssertEqual(clock.advance(at: 2, initialInterval: 1.0 / 60), 0)
+        XCTAssertEqual(clock.advance(at: 2.01, initialInterval: 1.0 / 60), 0.01, accuracy: 1e-10)
     }
 }

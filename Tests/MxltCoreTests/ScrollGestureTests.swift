@@ -248,4 +248,38 @@ final class ScrollGestureTests: XCTestCase {
         XCTAssertEqual(gesture.velocity, .zero)
         XCTAssertEqual(gesture.release(at: origin, timestamp: 2.1, targetIsValid: true), .none)
     }
+
+    func testAxisStopAndReversalBetweenValidatedFrames() {
+        for smooth in [true, false] {
+            for rate in [30.0, 60, 120, 240] {
+                for sign in [-1.0, 1] {
+                    for intermediate in [0.0, -5] {
+                        for horizontal in [true, false] {
+                            func point(_ value: Double) -> ScrollPoint {
+                                horizontal ? ScrollPoint(x: sign * value, y: 800) : ScrollPoint(x: 800, y: sign * value)
+                            }
+                            var fresh = ScrollGesture()
+                            fresh.begin(at: ScrollPoint(x: 0, y: 0), timestamp: 0, settings: ScrollSettings(smooth: smooth))
+                            var gesture = fresh
+                            gesture.move(to: point(600))
+                            for _ in 0..<60 { _ = gesture.scrollDelta(elapsed: 1 / rate) }
+                            var reference = gesture
+                            gesture.move(to: point(intermediate))
+                            gesture.move(to: point(1))
+                            reference.move(to: point(1))
+                            fresh.move(to: point(1))
+                            for elapsed in [1 / rate, 0.008, 0.024] {
+                                let actual = gesture.scrollDelta(elapsed: elapsed)
+                                let reset = fresh.scrollDelta(elapsed: elapsed)
+                                let continuous = reference.scrollDelta(elapsed: elapsed)
+                                XCTAssertEqual(horizontal ? actual.x : actual.y, horizontal ? reset.x : reset.y)
+                                XCTAssertEqual(horizontal ? actual.y : actual.x, horizontal ? continuous.y : continuous.x)
+                            }
+                            XCTAssertEqual(gesture.phase, .scrolling)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -16,8 +16,8 @@ public struct ScrollFrameClock: Sendable {
             return 0
         }
         let elapsed = previous.map { timestamp - $0 } ?? initialInterval
-        previous = timestamp
         guard elapsed > 0 else { return 0 }
+        previous = timestamp
         return min(elapsed, 1.0 / 30)
     }
 }

@@ -123,6 +123,7 @@ public struct ScrollGesture: Sendable {
         let direction = settings.reversed ? -1.0 : 1.0
         velocity = ScrollVelocity(x: dx / distance * speed * direction,
                                   y: dy / distance * speed * direction)
+        motion.pointerChanged(to: velocity)
         return activated
     }
 

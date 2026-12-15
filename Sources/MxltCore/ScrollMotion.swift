@@ -33,6 +33,17 @@ struct ScrollMotion: Sendable {
         return ScrollDelta(x: x.delta, y: y.delta)
     }
 
+    /// A validation can span several pointer samples. Discard only the axis
+    /// that stopped or reversed, even if it reverses again before the next frame.
+    mutating func pointerChanged(to target: ScrollVelocity) {
+        let clearX = target.x == 0 || target.x.sign != velocity.x.sign
+        let clearY = target.y == 0 || target.y.sign != velocity.y.sign
+        if clearX || clearY {
+            velocity = ScrollVelocity(x: clearX ? 0 : velocity.x, y: clearY ? 0 : velocity.y)
+            remainder = ScrollVelocity(x: clearX ? 0 : remainder.x, y: clearY ? 0 : remainder.y)
+        }
+    }
+
     mutating func reset() {
         velocity = .zero
         remainder = .zero
