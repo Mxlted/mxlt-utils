@@ -63,12 +63,55 @@ deny "$work/Applications/test.app"
 deny "$app/Contents/new.app"
 deny "$work/out/no-extension"
 RACE="$work/out/race.app" deny "$work/out/race.app" "$work/out/race.app"
+# Run the packager itself under both umasks. Mock only the signing, stapling
+# and disk services. Verify the real ditto copy and no-clobber output path.
+cat > "$work/bin/xcrun" <<'STUB'
+#!/bin/bash
+[[ "$1 $2" = 'stapler validate' ]]
+STUB
+cat > "$work/bin/lipo" <<'STUB'
+#!/bin/bash
+uname -m
+STUB
+cat > "$work/bin/hdiutil" <<'STUB'
+#!/bin/bash
+set -euo pipefail
+case "$1" in
+  create)
+    while [[ "$1" != -srcfolder ]]; do shift; done
+    test "$(stat -f %Lp "$2")" = 755
+    test "$(stat -f %Lp "$(dirname "$2")")" = 700
+    test "$(readlink "$2/Applications")" = /Applications
+    printf 'image' > "$3" ;;
+  attach)
+    test "$2 $3 $4 $5 $6" = "-readonly -owners on -nobrowse -mountpoint"
+    ditto "$(dirname "$8")/contents" "$7"
+    chmod 755 "$7"
+    if [[ -n "${BAD_MOUNT:-}" ]]; then chmod 700 "$7"; fi ;;
+  detach) test -d "$2" ;;
+  verify)
+    if [[ -n "${DMG_RACE:-}" ]]; then printf 'untouched' > "$DMG_OUTPUT_PATH"; fi ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod 755 "$work/bin/"*
+package() {
+  APP_BUNDLE_PATH="$app" CODE_SIGN_IDENTITY='Developer ID Application: Test' DMG_OUTPUT_PATH="$1" \
+    "$root/scripts/package-dmg.sh" > "$work/package.log" 2>&1
+}
+for mode in 077 022; do
+  image="$work/out/$mode.dmg"
+  (umask "$mode"; package "$image") || { cat "$work/package.log"; exit 1; }
+  test "$(cat "$image")" = image
+  if package "$image"; then exit 1; fi
+done
+if BAD_MOUNT=1 package "$work/out/bad.dmg"; then exit 1; fi
+test ! -e "$work/out/bad.dmg"
+if DMG_RACE=1 package "$work/out/race.dmg"; then exit 1; fi
+test "$(cat "$work/out/race.dmg")" = untouched
+if FIXTURE_BUNDLE_PATH="$app" "$root/scripts/build-fixture.sh" > "$work/log" 2>&1; then exit 1; fi
+cmp "$work/bin/MxltUtils" "$app/Contents/MacOS/MxltUtils"
 plutil -replace CFBundleIdentifier -string com.example.unrelated "$app/Contents/Info.plist"
 touch "$app/Contents/sentinel"
 deny "$app" "$app"
-for mode in 077 022; do
-  (umask "$mode"; mkdir "$work/stage-$mode"; chmod 755 "$work/stage-$mode"
-   "$root/scripts/bundle-guard.py" modes "$work/stage-$mode" "$app" MxltUtils
-   test "$(stat -f %Lp "$work/stage-$mode")" = 755)
-done
 echo "Build guards passed"

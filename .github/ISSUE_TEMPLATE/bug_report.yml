@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a problem with CallQuits, middle scrolling, or the app.
+description: Report a problem with Quit on Close, middle scrolling, or the app.
 body:
   - type: markdown
     attributes:
@@ -9,7 +9,7 @@ body:
     attributes:
       label: Which part of the app?
       options:
-        - CallQuits
+        - Quit on Close
         - Middle scrolling
         - Settings, permissions, or launch at login
         - Something else
