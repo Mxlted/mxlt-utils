@@ -2,16 +2,51 @@
 
 ## Routine checks
 
+Run from the checkout using a fresh directory for both apps. These checks require a Mac with a window server. They do not need signing credentials or global input.
+
 ```sh
+set -e
 swift test
-./scripts/build.sh
+swift test -c release
+swift build -Xswiftc -strict-concurrency=complete -Xswiftc -warn-concurrency
+for script in scripts/*.sh; do bash -n "$script"; done
+node --check scripts/read-browser-evidence.mjs
+./scripts/run-fixture-pair.py --help >/dev/null
+for runner in scripts/run-native-checks.swift scripts/run-browser-checks.swift; do
+  xcrun swiftc -swift-version 5 -typecheck "$runner"
+done
+./scripts/test-build-guards.sh
+mkdir -p build
+scratch="$(mktemp -d "$PWD/build/test.XXXXXX")"
+export FIXTURE_BUNDLE_PATH="$scratch/mxlt-utils Fixture.app" APP_BUNDLE_PATH="$scratch/mxlt-utils.app"
+./scripts/build-fixture.sh
+CODE_SIGN_IDENTITY=- ./scripts/build.sh
+for bundle in "$FIXTURE_BUNDLE_PATH" "$APP_BUNDLE_PATH"; do
+  codesign --verify --deep --strict "$bundle"
+  plist="$bundle/Contents/Info.plist"
+  plutil -lint "$plist"
+  binary="$bundle/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
+  lipo -verify_arch "$(uname -m)" "$binary"
+  xcrun vtool -show-build "$binary" | grep 'minos 14.0'
+done
+"$FIXTURE_BUNDLE_PATH/Contents/MacOS/MxltUtilsFixture" --check-tab-dispatch
 git diff --check
 git diff --cached --check
 ```
 
-The tests use isolated preferences and pure decision logic where possible. Accessibility adapter tests use controlled fixtures/self-AX data; they never terminate a user's app. The bundle script separately compiles Release and verifies the resulting signature. For Developer ID builds, use a fresh `APP_BUNDLE_PATH`; never overwrite a finalized artifact.
+## Reliability checks on the development branch
 
-Coverage includes close eligibility and native identity, down/up movement, shortcut gating, force protections, sheets/save cancellation, remaining/replacement windows, Discord's narrow hidden-close policy, bounded AX recovery, settings/permission transitions, scroll velocity/transitions, click replay, synthetic tagging, pinned-window validation, and independent session suspension.
+- Policy tests cover the actual set of surviving windows, close timing, independent axis stops and reversals, fractional travel, irregular frame times and display placement.
+- Controlled AX data exercises duplicates, reordering, replacements, stale focus, failed reads and hosted-panel recovery. The monitor and scrolling service tests use in-memory CGEvents, controllable clocks and queues, plus posting and termination recorders. The combined tab case requires paired posting and stable disappearance before exactly one graceful request. Test force only with a recording sink.
+- Isolated defaults cover malformed opt-in, exception recovery, and separate settings. Injected services cover pause, sleep, session overlap, drain, shutdown, unavailable filtering, recovery and login operations. Unshown AppKit windows exercise each attached display, both appearances and pane sizing after layout.
+- The fixture dispatch check uses local NSEvents in an unshown window. The guard suite uses disposable files, stub signatures and simulated disk services under normal and restrictive umasks. Neither proves a signed distribution or native global input.
+- For diagnostics, run `swift test --enable-code-coverage` or `MXLT_MEASURE_INPUT=1 swift test -c release --filter InputLifetimeTests`. The timing probe briefly creates a small disposable panel. Aggregate callback and queue measurements do not establish power savings or physical latency.
+
+Use the [fixture instructions](../scripts/fixtures/README.md) for live evidence. Record the exact build, OS, architecture, display arrangement, feature combination and input source. Repeat disabled and enabled cases with the native fixture and the separate Chrome profile. Verify the same controls using a physical mouse across mixed scaling, near and far motion, independent axis stops and rapid clicks. Separately check permission toggling and row removal, sleep and lock, overlapping wake reasons, Display Capture, hosted Open versus Save, Discord, another account and macOS 14. A blocked, covered or unverified test is inconclusive.
+
+## Historical results
+
+The versioned results below apply to the builds that were tested. They do not validate a newer checkout.
 
 ## 0.3.10 input handling, menu exceptions, and Settings
 
@@ -97,15 +132,7 @@ The signed 0.2.0 candidate additionally passed all 15 native fixture cases: clic
 
 ### Fixture workflow
 
-Build the [disposable fixture](../scripts/fixtures/README.md). Grant Accessibility to the installed mxlt-utils app, enable the relevant feature, and stop any other quit monitor during tests. Do not close or terminate real user apps as a test.
-
-```sh
-./scripts/build-fixture.sh
-"build/mxlt-utils Fixture.app/Contents/MacOS/MxltUtilsFixture" \
-  --state-path "$PWD/build/fixture-state.json"
-# In another terminal:
-swift scripts/run-native-checks.swift --state-path build/fixture-state.json --case scroll
-```
+Use an isolated account and a single authorized candidate. The [fixture guide](../scripts/fixtures/README.md) lists the exact build, launch and cleanup steps. Use the paired runner for negative cases and retain both results. Never test on real user windows.
 
 The runner posts native synthetic CGEvents through WindowServer and checks fixture counters, viewport changes, window state, and graceful-quit evidence. Results are synthetic end-to-end evidence, not physical mouse evidence. See the fixture guide for case flags and cleanup. Keep the pointer/keyboard idle during each case. A refused input action is a failed or blocked test, never a pass.
 

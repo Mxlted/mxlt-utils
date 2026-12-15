@@ -24,10 +24,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/settings.png" width="640" alt="mxlt-utils settings in dark appearance, with independent quit and Middle scrolling switches (v0.3.5 screenshot), Accessibility status, and an optional launch-at-login setting">
+  <img src="docs/images/settings.png" width="640" alt="Middle scrolling settings in the dark appearance, with scroll speed, dead zone, direction, smoothing and app exceptions">
 </p>
 
-*Settings shown in an earlier preview; the current release includes the Fold icon.*
+*Middle scrolling in the development build. The download above is the published v0.3.10 preview.*
 
 mxlt-utils brings everyday Mac conveniences together in one menu bar app. It grows as new needs come up, with each utility kept focused, optional, and easy to configure.
 
@@ -56,6 +56,14 @@ Available features:
 ### Only what you enable
 
 Each feature has its own switch. Enable just the tools you need, pause everything from the menu bar, and optionally launch at login. Turning a feature off stops its monitoring and keeps your settings for next time.
+
+## Changes in the development build
+
+- Quit on Close checks which windows remain before requesting a quit. If the original window or the result of a close is uncertain, the app stays open.
+- Short middle clicks stay tied to the window under the original press. When you stop moving along one axis during a diagonal scroll, that axis stops immediately.
+- General and the menu show which feature needs attention. **Check again** refreshes access. **Retry monitoring** restarts failed monitoring and leaves healthy features running.
+- Settings remembers the display you used. Press **⌘1** through **⌘4** to switch panes.
+- If a saved exception list is damaged, only that feature pauses. Review the recovered entries in its pane, add missing apps and click **Use reviewed list**. An intentionally empty list stays empty.
 
 ## Getting started
 
@@ -145,11 +153,14 @@ Built with **Swift, SwiftUI, and AppKit**, with no third-party runtime dependenc
 git clone https://github.com/Mxlted/mxlt-utils.git
 cd mxlt-utils
 swift test
-./scripts/build.sh
-open build/mxlt-utils.app
+swift test -c release
+mkdir -p build
+export APP_BUNDLE_PATH="$(mktemp -d "$PWD/build/preview.XXXXXX")/mxlt-utils.app"
+CODE_SIGN_IDENTITY=- ./scripts/build.sh
+codesign --verify --deep --strict "$APP_BUNDLE_PATH"
 ```
 
-The build script creates a locally signed development app. For the notarized download, use [Releases](https://github.com/Mxlted/mxlt-utils/releases).
+The build script creates an ad hoc development app at the new path. Use a separate testing session to avoid overlapping monitors. For the notarized download, use [Releases](https://github.com/Mxlted/mxlt-utils/releases).
 
 Have an everyday Mac task that could use a small utility? [Suggest it](https://github.com/Mxlted/mxlt-utils/issues/new/choose). New tools will be added as practical needs arise. Bug reports, focused improvements, and documentation fixes are welcome. Start with the [contributing guide](CONTRIBUTING.md).
 
