@@ -69,7 +69,7 @@ final class QuitModel: ObservableObject {
             onConfigurationChange?()
         }
     }
-    var effectiveEnabled: Bool { enabled && !suspended }
+    var effectiveEnabled: Bool { enabled && !suspended && !needsExceptionReview }
 
     @Published var behavior: CloseBehavior {
         didSet {
@@ -92,9 +92,18 @@ final class QuitModel: ObservableObject {
             onConfigurationChange?()
         }
     }
+    @Published private(set) var needsExceptionReview: Bool
+
+    func confirmExceptions() {
+        guard needsExceptionReview,
+              SavedExceptions.recover(exclusions, defaults: defaults, key: "quit.excludedApplications") else { return }
+        needsExceptionReview = false
+        onConfigurationChange?()
+    }
+
     @Published var exclusions: [AppException] {
         didSet {
-            guard exclusions != oldValue else { return }
+            guard !needsExceptionReview, exclusions != oldValue else { return }
             if let data = try? JSONEncoder().encode(exclusions) {
                 defaults.set(data, forKey: "quit.excludedApplications")
             }
@@ -128,18 +137,13 @@ final class QuitModel: ObservableObject {
         self.defaults = defaults
         self.readAccessibility = readAccessibility
         self.readLoginStatus = readLoginStatus
-        defaults.register(defaults: ["quit.enabled": false, "quit.quitOnAnyWindow": false, "quit.forceQuitEnabled": false,
-                                     "quit.additionalCloseMethods": true])
-        enabled = defaults.bool(forKey: "quit.enabled")
-        behavior = defaults.bool(forKey: "quit.quitOnAnyWindow") ? .everyWindow : .lastWindow
-        forceQuitEnabled = defaults.bool(forKey: "quit.forceQuitEnabled")
-        additionalCloseMethods = defaults.bool(forKey: "quit.additionalCloseMethods")
-        if let data = defaults.data(forKey: "quit.excludedApplications"),
-           let saved = try? JSONDecoder().decode([AppException].self, from: data) {
-            exclusions = saved
-        } else {
-            exclusions = Self.defaultExceptions
-        }
+        enabled = defaults.storedFlag("quit.enabled")
+        behavior = defaults.storedFlag("quit.quitOnAnyWindow") ? .everyWindow : .lastWindow
+        forceQuitEnabled = defaults.storedFlag("quit.forceQuitEnabled")
+        additionalCloseMethods = defaults.storedFlag("quit.additionalCloseMethods", absent: true)
+        let saved = SavedExceptions(defaults, key: "quit.excludedApplications", initial: Self.defaultExceptions)
+        exclusions = saved.rows
+        needsExceptionReview = saved.needsReview
         let loginStatus = LoginStatusPresentation(readLoginStatus())
         launchAtLogin = loginStatus.enabled
         loginMessage = loginStatus.message

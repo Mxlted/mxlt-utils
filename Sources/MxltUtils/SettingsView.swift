@@ -128,6 +128,11 @@ private struct QuitPane: View {
             } message: { Text("Shift-clicking a red close button can discard unsaved work. Exceptions and protected apps still apply. Normal closes always request a graceful quit.") }
         if model.forceQuitEnabled { Text("Shift-click can discard unsaved work.").font(.caption).foregroundStyle(.orange) }
         Divider()
+        if model.needsExceptionReview {
+            Text("Some saved exceptions couldn’t be read. Review the list below and add any missing apps before resuming this feature.")
+                .font(.callout).foregroundStyle(.orange)
+            Button("Use reviewed list", action: model.confirmExceptions)
+        }
         ExceptionList(title: "Keep these apps running", exceptions: $model.exclusions, add: model.addException)
         Text("Finder, system processes, and mxlt-utils are always protected. Uncertain window state, save prompts, and replacement windows prevent automatic quitting.").font(.caption).foregroundStyle(.secondary)
     }
@@ -152,6 +157,11 @@ private struct ScrollPane: View {
         Text("Ease into speed changes. Returning to the center or releasing still stops immediately.").font(.caption).foregroundStyle(.secondary)
         Text("Short middle clicks still work. Apps with their own middle-drag tools can be excluded below. Scrolling stays with the window where the press began.").font(.caption).foregroundStyle(.secondary)
         Divider()
+        if model.needsExceptionReview {
+            Text("Some saved exceptions couldn’t be read. Review the list below and add any missing apps before resuming this feature.")
+                .font(.callout).foregroundStyle(.orange)
+            Button("Use reviewed list", action: model.confirmExceptions)
+        }
         ExceptionList(title: "Leave middle-drag unchanged", exceptions: $model.exclusions, add: model.addException)
     }
 }

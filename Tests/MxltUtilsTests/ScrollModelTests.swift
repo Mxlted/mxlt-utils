@@ -106,7 +106,10 @@ final class ScrollModelTests: XCTestCase {
         defaults.set(Data("not JSON".utf8), forKey: "scroll.exclusions")
         let model = ScrollModel(defaults: defaults)
         XCTAssertTrue(model.exclusions.contains { $0.bundleID == "org.blenderfoundation.blender" })
+        XCTAssertTrue(model.needsExceptionReview)
         model.exclusions = []
+        XCTAssertTrue(ScrollModel(defaults: defaults).needsExceptionReview)
+        model.confirmExceptions()
         XCTAssertEqual(ScrollModel(defaults: defaults).exclusions, [])
     }
 

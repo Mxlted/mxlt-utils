@@ -32,9 +32,18 @@ final class ScrollModel: ObservableObject {
     }
     @Published var reversed: Bool { didSet { defaults.set(reversed, forKey: "scroll.reversed") } }
     @Published var smooth: Bool { didSet { defaults.set(smooth, forKey: "scroll.smooth") } }
+    @Published private(set) var needsExceptionReview: Bool
+
+    func confirmExceptions() {
+        guard needsExceptionReview,
+              SavedExceptions.recover(exclusions, defaults: defaults, key: "scroll.exclusions") else { return }
+        needsExceptionReview = false
+        onEnabledChange?()
+    }
+
     @Published var exclusions: [AppException] {
         didSet {
-            guard exclusions != oldValue else { return }
+            guard !needsExceptionReview, exclusions != oldValue else { return }
             if let data = try? JSONEncoder().encode(exclusions) { defaults.set(data, forKey: "scroll.exclusions") }
             onExclusionsChange?()
         }
@@ -50,19 +59,25 @@ final class ScrollModel: ObservableObject {
         self.defaults = defaults
         defaults.register(defaults: ["scroll.sensitivity": 1.0, "scroll.deadZone": 8.0,
                                      "scroll.smooth": true])
-        enabled = defaults.bool(forKey: "scroll.enabled")
+        enabled = defaults.storedFlag("scroll.enabled")
         let savedSettings = ScrollSettings(sensitivity: defaults.double(forKey: "scroll.sensitivity"),
                                            deadZone: defaults.double(forKey: "scroll.deadZone"),
-                                           reversed: defaults.bool(forKey: "scroll.reversed"))
+                                           reversed: defaults.storedFlag("scroll.reversed"))
         sensitivity = savedSettings.sensitivity
         deadZone = savedSettings.deadZone
         reversed = savedSettings.reversed
-        smooth = defaults.bool(forKey: "scroll.smooth")
-        defaults.set(savedSettings.sensitivity, forKey: "scroll.sensitivity")
-        defaults.set(savedSettings.deadZone, forKey: "scroll.deadZone")
-        exclusions = defaults.data(forKey: "scroll.exclusions").flatMap { try? JSONDecoder().decode([AppException].self, from: $0) } ?? [
+        smooth = defaults.storedFlag("scroll.smooth")
+        if defaults.double(forKey: "scroll.sensitivity") != savedSettings.sensitivity {
+            defaults.set(savedSettings.sensitivity, forKey: "scroll.sensitivity")
+        }
+        if defaults.double(forKey: "scroll.deadZone") != savedSettings.deadZone {
+            defaults.set(savedSettings.deadZone, forKey: "scroll.deadZone")
+        }
+        let saved = SavedExceptions(defaults, key: "scroll.exclusions", initial: [
             AppException(bundleID: "org.blenderfoundation.blender", name: "Blender")
-        ]
+        ])
+        exclusions = saved.rows
+        needsExceptionReview = saved.needsReview
     }
 
     func addException() {
@@ -119,6 +134,8 @@ final class UtilityModel: ObservableObject {
         if paused { return "Paused" }
         if sessionSuspended { return "Session inactive" }
         if !quit.enabled && !scroll.enabled { return "Choose a feature to begin" }
+        if quit.enabled && quit.needsExceptionReview { return "Review Quit on Close exceptions" }
+        if scroll.enabled && scroll.needsExceptionReview { return "Review middle scrolling exceptions" }
         if !quit.accessibilityGranted { return "Accessibility access needed" }
         if (quit.enabled && quit.monitoringState == .unavailable) || (scroll.enabled && scrollMonitoring == .failed) {
             return "Some features need attention"
@@ -234,7 +251,7 @@ final class UtilityModel: ObservableObject {
     }
 
     private func reconcileScrolling(suspended: Bool) {
-        guard scroll.enabled, !suspended, quit.accessibilityGranted else {
+        guard scroll.enabled, !scroll.needsExceptionReview, !suspended, quit.accessibilityGranted else {
             if !quit.accessibilityGranted {
                 // A stopped service may still be draining an intercepted release.
                 scrollService.stopImmediately()
@@ -243,7 +260,7 @@ final class UtilityModel: ObservableObject {
                 scrollService.stop()
                 scrollMonitoring = .stopped
             }
-            setScrollStatus(!scroll.enabled ? "Off" : suspended ? "Paused" : "Accessibility access needed")
+            setScrollStatus(!scroll.enabled ? "Off" : scroll.needsExceptionReview ? "Review exceptions" : suspended ? "Paused" : "Accessibility access needed")
             return
         }
         if scrollMonitoring == .stopped {

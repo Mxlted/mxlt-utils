@@ -74,3 +74,56 @@ struct MenuApplication: Equatable {
         protectedFromQuit = AppProtection.isProtected(bundleIdentifier: bundleID, processID: processID, ownProcessID: ownPID)
     }
 }
+
+extension UserDefaults {
+    /// bool(forKey:) also accepts numbers and strings. They cannot express consent.
+    func storedFlag(_ key: String, absent: Bool = false) -> Bool {
+        guard let value = object(forKey: key) else { return absent }
+        guard CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() else { return false }
+        return (value as? Bool) == true
+    }
+}
+
+struct SavedExceptions {
+    let rows: [AppException]
+    let needsReview: Bool
+
+    init(_ defaults: UserDefaults, key: String, initial: [AppException]) {
+        guard let raw = defaults.object(forKey: key) else {
+            rows = initial
+            needsReview = false
+            return
+        }
+        guard let data = raw as? Data,
+              let items = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
+            rows = initial
+            needsReview = true
+            return
+        }
+        var recovered: [AppException] = []
+        var damaged = false
+        for item in items {
+            guard let fields = item as? [String: Any],
+                  let id = fields["bundleID"] as? String, !id.isEmpty,
+                  !id.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "/" }),
+                  id.rangeOfCharacter(from: .controlCharacters) == nil,
+                  let name = fields["name"] as? String,
+                  !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                damaged = true
+                continue
+            }
+            if !recovered.contains(bundleID: id) { recovered.append(AppException(bundleID: id, name: name)) }
+        }
+        rows = damaged && recovered.isEmpty ? initial : recovered
+        needsReview = damaged
+    }
+
+    static func recover(_ rows: [AppException], defaults: UserDefaults, key: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(rows) else { return false }
+        if let original = defaults.object(forKey: key) {
+            defaults.set(original, forKey: key + ".beforeRecovery")
+        }
+        defaults.set(data, forKey: key)
+        return true
+    }
+}
