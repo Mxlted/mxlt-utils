@@ -1,6 +1,7 @@
 #!/usr/bin/env swift
 import AppKit
 import ApplicationServices
+import Darwin
 
 // Native HID input only; CDP is used only to read the disposable page's counters.
 struct Failure: Error, CustomStringConvertible { let description: String }
@@ -16,6 +17,7 @@ func argument(_ name: String) -> String? {
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 let fixtureURL = root.appendingPathComponent("scripts/fixtures/BrowserFixture.html").absoluteString
 let scenario = argument("--case") ?? ""
+let disabledBaseline = arguments.contains("--scroll-disabled")
 var held = false
 var lastPoint = CGPoint.zero
 
@@ -66,7 +68,7 @@ func frame(_ element: AXUIElement) -> CGRect? {
 func dictionary(_ rect: CGRect) -> [String: Double] { ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height] }
 
 func run() throws -> [String: Any] {
-    try require(["click", "scroll", "nested-scroll", "escape"].contains(scenario), "Use --pid <Chrome PID> --profile build/chrome-fixture.* --case click|scroll|nested-scroll|escape [--inspect]")
+    try require(["click", "scroll", "nested-scroll", "escape"].contains(scenario), "Use --pid <Chrome PID> --profile build/chrome-fixture.* --case click|scroll|nested-scroll|escape [--inspect] [--scroll-disabled]")
     guard let rawPID = argument("--pid"), let pid = pid_t(rawPID),
           let rawProfile = argument("--profile") else { throw Failure(description: "Exact disposable Chrome PID and profile are required") }
     let profile = URL(fileURLWithPath: rawProfile).resolvingSymlinksInPath().standardizedFileURL
@@ -124,7 +126,9 @@ func run() throws -> [String: Any] {
         return abs(rect.minX - windowFrame.minX) < 1 && abs(rect.minY - windowFrame.minY) < 1 && abs(rect.width - windowFrame.width) < 1 && abs(rect.height - windowFrame.height) < 1
     }
     try require(nativeWindows.count == 1, "The AX fixture window does not match one native Chrome window")
-    let windowID = CGWindowID(number(nativeWindows[0], kCGWindowNumber as String))
+    guard let windowID = CGWindowID(exactly: number(nativeWindows[0], kCGWindowNumber as String)), windowID > 0 else {
+        throw Failure(description: "Missing native fixture window identity")
+    }
     let regionName = scenario == "nested-scroll" ? "nested" : "outer"
     let region = object(initial[regionName])
     let rect = object(scenario == "click" ? initial["link"] : region["rect"])
@@ -134,6 +138,17 @@ func run() throws -> [String: Any] {
     try require(webFrame.contains(anchor), "The fixture anchor is outside the verified web area")
     func validatePoint(_ point: CGPoint) throws {
         try require(!application.isTerminated && NSRunningApplication(processIdentifier: pid) == application, "The original Chrome process changed")
+        let (page, window) = matches[0]
+        let urlValue = ax(page, kAXURLAttribute)
+        let url = (urlValue as? URL)?.absoluteString ?? (urlValue as? String)
+        try require(url == fixtureURL && ax(page, kAXTitleAttribute) as? String == "mxlt-utils browser fixture" &&
+                    frame(page) == webFrame && frame(window) == windowFrame && webFrame.contains(point),
+                    "The browser fixture or its position changed")
+        if !arguments.contains("--inspect") {
+            try require(NSWorkspace.shared.frontmostApplication == application &&
+                        ax(appAX, kAXFocusedWindowAttribute).map { CFEqual($0, window) } == true,
+                        "The original browser window lost focus")
+        }
         let system = AXUIElementCreateSystemWide(); AXUIElementSetMessagingTimeout(system, 0.12)
         var hit: AXUIElement?, hitPID: pid_t = 0
         try require(AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success && hit != nil, "The browser test point has no verified AX owner")
@@ -146,13 +161,36 @@ func run() throws -> [String: Any] {
             if apps.count == 1 { canvases[apps[0].processIdentifier] = layer }
         }
         let current = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        let top = current.first { item in
-            guard number(item, kCGWindowAlpha as String) > 0,
-                  let bounds = item[kCGWindowBounds as String] as? [String: Any], let rectangle = CGRect(dictionaryRepresentation: bounds as CFDictionary), rectangle.contains(point) else { return false }
-            if canvases[pid_t(number(item, kCGWindowOwnerPID as String))] == number(item, kCGWindowLayer as String), displays.contains(rectangle) { return false }
-            return true
+        for item in current {
+            guard let bounds = item[kCGWindowBounds as String] as? [String: Any],
+                  let rectangle = CGRect(dictionaryRepresentation: bounds as CFDictionary) else {
+                throw Failure(description: "Inconclusive browser coverage, missing bounds")
+            }
+            guard rectangle.contains(point) else { continue }
+            guard let alpha = item[kCGWindowAlpha as String] as? NSNumber, alpha.doubleValue.isFinite,
+                  let owner = pid_t(exactly: number(item, kCGWindowOwnerPID as String)), owner > 0,
+                  let level = item[kCGWindowLayer as String] as? NSNumber else {
+                throw Failure(description: "Inconclusive browser coverage, incomplete window metadata")
+            }
+            guard alpha.doubleValue > 0 else { continue }
+            // The system hit above must independently identify the disposable browser.
+            if canvases[owner] == level.doubleValue, displays.contains(rectangle) { continue }
+            if level.doubleValue == Double(CGWindowLevelForKey(.cursorWindow)), owner > 1 {
+                var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+                if proc_pidpath(owner, &buffer, UInt32(buffer.count)) > 0 {
+                    let path = String(cString: buffer)
+                    if path == "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
+                        || path == "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer" { continue }
+                }
+            }
+            try require(owner == pid && number(item, kCGWindowNumber as String) == Double(windowID) &&
+                        level.doubleValue == 0 && abs(rectangle.minX - windowFrame.minX) < 1 &&
+                        abs(rectangle.minY - windowFrame.minY) < 1 && abs(rectangle.width - windowFrame.width) < 1 &&
+                        abs(rectangle.height - windowFrame.height) < 1,
+                        "Inconclusive browser check, another surface covers the expected window or its geometry changed")
+            return
         }
-        try require(top.map { number($0, kCGWindowOwnerPID as String) == Double(pid) && number($0, kCGWindowNumber as String) == Double(windowID) } == true, "Another native window covers the browser fixture point")
+        throw Failure(description: "The native browser window is unavailable")
     }
     if !arguments.contains("--inspect") {
         application.activate(options: [.activateAllWindows])
@@ -185,6 +223,26 @@ func run() throws -> [String: Any] {
         let displaced = CGPoint(x: anchor.x + 65, y: anchor.y + 65)
         try validatePoint(displaced)
         try mouse(.otherMouseDragged, displaced); pause(0.35)
+        if disabledBaseline {
+            if scenario == "escape" { try validatePoint(displaced); try escape() }
+            try mouse(.otherMouseUp, displaced); pause(0.4)
+            let after = try collect(), final = try evidence(after)
+            for key in ["middleDowns", "middleUps"] {
+                try require(number(object(final["counters"]), key) - number(object(initial["counters"]), key) == 1,
+                            "Disabled scrolling did not pass through one native pair")
+            }
+            try require(number(after, "fixtureTabCount") == number(before, "fixtureTabCount") &&
+                        number(object(final["counters"]), "wheelEvents") == number(object(initial["counters"]), "wheelEvents"),
+                        "Disabled scrolling opened a tab or produced wheel input")
+            for name in ["outer", "nested"] {
+                for axis in ["offsetX", "offsetY"] {
+                    try require(number(object(final[name]), axis) == number(object(initial[name]), axis),
+                                "The disabled browser baseline moved")
+                }
+            }
+            return ["case": scenario, "scrollDisabled": true, "passed": true, "pid": pid,
+                    "windowID": windowID, "snapshots": ["before": before, "after": after]]
+        }
         let moving = try collect(), movingEvidence = try evidence(moving), movingRegion = object(movingEvidence[regionName])
         try require(number(movingRegion, "wheelEvents") > number(region, "wheelEvents") && number(movingRegion, "offsetX") > 0 && number(movingRegion, "offsetY") > 0, "Held movement did not scroll both browser axes")
         pause(0.3)
@@ -193,7 +251,7 @@ func run() throws -> [String: Any] {
         guard let cursor = CGEvent(source: nil)?.location else { throw Failure(description: "Could not read the synthetic pointer position") }
         try require(hypot(cursor.x - displaced.x, cursor.y - displaced.y) < 4, "Synthetic scrolling snapped the pointer away from the held position")
         if scenario == "escape" {
-            try require(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, "Chrome lost keyboard focus before Escape")
+            try validatePoint(displaced)
             try escape()
         } else { try mouse(.otherMouseDragged, anchor) }
         pause(0.25)
@@ -221,7 +279,7 @@ func run() throws -> [String: Any] {
         }
         snapshots.merge(["moving": moving, "stationary": stationary, "stopped": stopped, "after": after]) { _, latest in latest }
     }
-    return ["case": scenario, "passed": true, "pid": pid, "windowID": windowID,
+    return ["case": scenario, "scrollDisabled": disabledBaseline, "passed": true, "pid": pid, "windowID": windowID,
             "evidence": "Native synthetic HID events through the running utility; read-only DOM and tab snapshots", "snapshots": snapshots]
 }
 do {

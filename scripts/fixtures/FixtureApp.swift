@@ -10,6 +10,9 @@ private func fixtureLog(_ event: String) {
 private final class FixtureEvidence {
     static let shared = FixtureEvidence()
     var events: [[String: Any]] = []
+    var middleTabActions = 0
+    var middleTabBypasses = 0
+    var replayedTabActions = 0
     var statePath: String? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: "--state-path"), arguments.indices.contains(index + 1) else { return nil }
@@ -29,6 +32,9 @@ private final class FixtureEvidence {
                                    "uptime": ProcessInfo.processInfo.systemUptime,
                                    "windows": controllers.compactMap { $0.evidence() },
                                    "escapeDowns": (NSApp as? FixtureApplication)?.escapeDowns ?? 0,
+                                   "middleTabActions": middleTabActions,
+                                   "middleTabBypasses": middleTabBypasses,
+                                   "replayedTabActions": replayedTabActions,
                                    "appScroll": (NSApp as? FixtureApplication)?.scrollEvidence ?? ["subclassActive": false],
                                    "events": events]
         guard let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) else { return }
@@ -104,6 +110,14 @@ private final class FixtureWindow: NSWindow {
     var replayedUps = 0
     var unmatchedUps = 0
     private var middlePressed = false
+    weak var fixtureTab: NSView?
+    var onMiddleTab: (() -> Void)?
+    private var tabPress: (replayed: Bool, shifted: Bool)?
+
+    private func insideTab(_ point: CGPoint) -> Bool {
+        guard let tab = fixtureTab else { return false }
+        return tab.bounds.contains(tab.convert(point, from: nil))
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.buttonNumber == 2 {
@@ -112,11 +126,27 @@ private final class FixtureWindow: NSWindow {
                 middleDowns += 1
                 if replayed { replayedDowns += 1 }
                 middlePressed = true
+                tabPress = insideTab(event.locationInWindow) ? (replayed, event.modifierFlags.contains(.shift)) : nil
+                if tabPress != nil { return }
             } else if event.type == .otherMouseUp {
                 middleUps += 1
                 if replayed { replayedUps += 1 }
                 if middlePressed { middleClicks += 1 } else { unmatchedUps += 1 }
                 middlePressed = false
+                if let press = tabPress {
+                    tabPress = nil
+                    guard insideTab(event.locationInWindow), press.replayed == replayed else { return }
+                    if press.shifted || event.modifierFlags.contains(.shift) {
+                        FixtureEvidence.shared.middleTabBypasses += 1
+                        fixtureLog("modified middle tab bypassed")
+                    } else {
+                        FixtureEvidence.shared.middleTabActions += 1
+                        if replayed { FixtureEvidence.shared.replayedTabActions += 1 }
+                        fixtureLog("middle tab action")
+                        onMiddleTab?()
+                    }
+                    return
+                }
             }
         }
         super.sendEvent(event)
@@ -341,6 +371,7 @@ final class FixtureWindowController: NSWindowController, NSWindowDelegate {
         window.title = "Disposable document \(number)"
         window.isReleasedWhenClosed = false
         window.delegate = self
+        window.setAccessibilityIdentifier("mxlt-fixture-\(window.windowNumber)")
         window.center()
         let leftForSettings = ProcessInfo.processInfo.arguments.contains("--left-for-settings")
         let firstOriginX = leftForSettings ? (NSScreen.screens.first?.visibleFrame.minX ?? 0) + 80 : window.frame.minX
@@ -364,7 +395,11 @@ final class FixtureWindowController: NSWindowController, NSWindowDelegate {
         controls = ["dirty": dirty, "replacement": replace, "hide": hide, "newWindow": new,
                     "blockingSheet": sheet, "tabClose": tabClose]
         let tab = NSStackView(views: [tabLabel, tabClose])
+        window.fixtureTab = tab
+        window.onMiddleTab = { [weak self] in self?.closeTab() }
+        controls["tabBody"] = tabLabel
         tab.setAccessibilityElement(true)
+        tab.setAccessibilityEnabled(true)
         tab.setAccessibilityRole(.radioButton)
         let tabs = NSStackView(views: [tab])
         tabs.setAccessibilityElement(true)
@@ -428,6 +463,8 @@ final class FixtureWindowController: NSWindowController, NSWindowDelegate {
         let topLeft = eventPoint(NSPoint(x: window.frame.minX, y: window.frame.maxY))
         let frame: [String: Double] = ["x": topLeft["x"]!, "y": topLeft["y"]!, "width": window.frame.width, "height": window.frame.height]
         return ["windowID": window.windowNumber, "frame": frame, "visible": window.isVisible, "minimized": window.isMiniaturized,
+                "key": window.isKeyWindow, "sheetID": window.attachedSheet?.windowNumber ?? 0,
+                "sheetParentID": window.attachedSheet?.sheetParent?.windowNumber ?? 0,
                 "dirty": window.isDocumentEdited, "sheet": window.attachedSheet != nil, "tabs": tabCount,
                 "controls": points, "sheetButtons": sheetPoints, "scroll": scrollView.evidence, "nestedScroll": nestedScrollView.evidence,
                 "middleDowns": window.middleDowns, "middleUps": window.middleUps,
@@ -512,6 +549,30 @@ final class FixtureWindowController: NSWindowController, NSWindowDelegate {
 
 let application = FixtureApplication.shared
 let delegate = FixtureDelegate()
+
+// Exercise real fixture dispatch without activating, posting global input, or
+// relying on the user's Accessibility grant or active utility.
+if CommandLine.arguments.contains("--check-tab-dispatch") {
+    let controller = FixtureWindowController(number: 1, owner: delegate)
+    guard let window = controller.window as? FixtureWindow, let tab = window.fixtureTab else { exit(1) }
+    window.contentView?.layoutSubtreeIfNeeded()
+    let center = tab.convert(NSPoint(x: tab.bounds.midX, y: tab.bounds.midY), to: nil)
+    controller.addTab()
+    for shifted in [true, false] {
+        for type in [NSEvent.EventType.otherMouseDown, .otherMouseUp] {
+            guard let template = NSEvent.mouseEvent(with: type, location: center, modifierFlags: shifted ? .shift : [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1), let cg = template.cgEvent else { exit(2) }
+            cg.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+            guard let event = NSEvent(cgEvent: cg), event.buttonNumber == 2 else { exit(2) }
+            window.sendEvent(event)
+        }
+    }
+    guard FixtureEvidence.shared.middleTabActions == 1, FixtureEvidence.shared.middleTabBypasses == 1,
+          window.middleClicks == 2, window.unmatchedUps == 0, controller.evidence()?["tabs"] as? Int == 1 else { exit(3) }
+    print("In-process tab dispatch passed")
+    exit(0)
+}
 application.setActivationPolicy(.regular)
 application.delegate = delegate
 application.run()

@@ -20,19 +20,24 @@ func point(_ dictionary: [String: Any]) -> CGPoint { CGPoint(x: number(dictionar
 func pause(_ seconds: Double) { RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds)) }
 let statePath = argument("--state-path") ?? ""
 let scenario = argument("--case") ?? ""
-let supported = ["click", "passthrough-click", "wheel", "scroll", "fast-scroll", "nested-scroll", "escape", "quit", "cancel-close", "replacement", "remaining-window", "tab-remains", "command-remains", "pin-target", "pause-held", "disable-held", "toggle-cycles"]
+let supported = ["click", "passthrough-click", "wheel", "scroll", "fast-scroll", "nested-scroll", "escape", "quit", "cancel-close", "replacement", "remaining-window", "tab-remains", "command-remains", "pin-target", "pause-held", "disable-held", "toggle-cycles",
+                 "tab-last", "command-last", "middle-tab-last", "middle-tab-remains", "middle-tab-window",
+                 "shift-bypass", "fast-click", "stale-replay", "covered-target", "moved-target", "rapid-cancel"]
 var restorationErrors: [String] = []
 var middleHeld = false
+var leftHeld = false
 var lastPoint = CGPoint.zero
-func mouse(_ type: CGEventType, at location: CGPoint, button: CGMouseButton) throws {
+func mouse(_ type: CGEventType, at location: CGPoint, button: CGMouseButton, flags: CGEventFlags = [], age: Double = 0) throws {
     guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location, mouseButton: button) else {
         throw CheckFailure(description: "Could not construct a native mouse event")
     }
-    event.flags = []
+    event.flags = flags
     event.setIntegerValueField(.mouseEventClickState, value: 1)
-    event.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
+    event.timestamp = CGEventTimestamp((ProcessInfo.processInfo.systemUptime - age) * 1_000_000_000)
     event.post(tap: .cghidEventTap)
     lastPoint = location
+    if type == .leftMouseDown { leftHeld = true }
+    if type == .leftMouseUp { leftHeld = false }
     if type == .otherMouseDown { middleHeld = true }
     if type == .otherMouseUp { middleHeld = false }
 }
@@ -98,6 +103,9 @@ final class UtilityControls {
         }
         var queue = windows
         var visited: [AXUIElement] = []
+        let identifiers = ["Middle scrolling": "settings.scroll.enabled", "Quit on Close": "settings.quit.enabled",
+                           "Pause all features": "settings.pause", "Resume features": "settings.pause"]
+        var identified: [AXUIElement] = []
         var matches: [AXUIElement] = []
         let deadline = ProcessInfo.processInfo.systemUptime + 1
         while !queue.isEmpty {
@@ -107,10 +115,14 @@ final class UtilityControls {
             visited.append(element)
             if value(element, kAXRoleAttribute) as? String == role,
                [kAXTitleAttribute, kAXDescriptionAttribute].contains(where: { value(element, $0) as? String == label }) {
+                if let id = value(element, kAXIdentifierAttribute) as? String, id == identifiers[label] {
+                    identified.append(element)
+                }
                 matches.append(element)
             }
             if let children = value(element, kAXChildrenAttribute) as? [AXUIElement] { queue.append(contentsOf: children) }
         }
+        if !identified.isEmpty { matches = identified }
         try require(matches.count <= 1, "Ambiguous mxlt-utils control: \(label)")
         return matches.first
     }
@@ -162,15 +174,23 @@ func run() throws -> [String: Any] {
     try require(!statePath.isEmpty && supported.contains(scenario), "Usage: swift scripts/run-native-checks.swift --state-path build/fixture-state.json --case \(supported.joined(separator: "|"))")
     try require(CGPreflightPostEventAccess(), "The runner host needs permission to post events. Grant Accessibility to the invoking terminal/app before running.")
     let initial = try readState()
-    let pid = pid_t(number(initial, "pid"))
+    guard let pid = pid_t(exactly: number(initial, "pid")), pid > 1 else {
+        throw CheckFailure(description: "Invalid fixture PID")
+    }
     try require(initial["bundleID"] as? String == "com.mxlted.mxlt-utils.fixture", "Refusing a non-fixture state file")
     guard let app = NSRunningApplication(processIdentifier: pid), app.bundleIdentifier == "com.mxlted.mxlt-utils.fixture",
           !app.isTerminated else { throw CheckFailure(description: "The disposable fixture is not running") }
-    try require(ProcessInfo.processInfo.systemUptime - number(initial, "uptime") < 2, "Fixture state is stale")
+    try require((0..<2).contains(ProcessInfo.processInfo.systemUptime - number(initial, "uptime")), "Fixture state is stale")
     guard let target = windows(initial).last(where: { $0["minimized"] as? Bool == false }) else {
         throw CheckFailure(description: "No visible disposable window")
     }
-    let windowID = CGWindowID(number(target, "windowID"))
+    guard let windowID = CGWindowID(exactly: number(target, "windowID")), windowID > 0 else {
+        throw CheckFailure(description: "Invalid fixture window ID")
+    }
+    let originalIDs = Set(windows(initial).map { number($0, "windowID") })
+    try require(originalIDs.count == windows(initial).count && !originalIDs.contains(0), "Ambiguous starting windows")
+    try require(!events(initial).contains("graceful quit requested") && !events(initial).contains("tab close requested"),
+                "Use a fresh fixture for each case")
     func validate() throws {
         try require(!app.isTerminated && NSRunningApplication(processIdentifier: pid) == app,
                     "The original fixture process ended; refusing to redirect input")
@@ -178,7 +198,10 @@ func run() throws -> [String: Any] {
         try require(metadata.contains { number($0, kCGWindowNumber as String) == Double(windowID) && number($0, kCGWindowOwnerPID as String) == Double(pid) },
                     "The original fixture window is invalid; refusing to redirect input")
     }
-    func validatePoint(_ location: CGPoint) throws {
+    func validatePoint(_ location: CGPoint, surface: CGWindowID? = nil) throws {
+        try validate()
+        try require(NSWorkspace.shared.frontmostApplication == app, "The fixture lost foreground ownership")
+        let expected = surface ?? windowID
         let metadata = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         let mainTop = NSScreen.screens.first?.frame.maxY ?? 0
         let displays = NSScreen.screens.map { CGRect(x: $0.frame.minX, y: mainTop - $0.frame.maxY,
@@ -206,9 +229,12 @@ func run() throws -> [String: Any] {
             return systemHitPID == pid
         }
         let hit = metadata.first { item in
-            guard number(item, kCGWindowAlpha as String) > 0,
-                  let bounds = item[kCGWindowBounds as String] as? [String: Any],
-                  let rectangle = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
+            guard let bounds = item[kCGWindowBounds as String] as? [String: Any],
+                  let rectangle = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return true }
+            guard rectangle.contains(location) else { return false }
+            guard let alpha = item[kCGWindowAlpha as String] as? NSNumber,
+                  alpha.doubleValue.isFinite else { return true }
+            guard alpha.doubleValue > 0 else { return false }
             // Newer macOS exposes full-screen system canvases above normal windows.
             // Skip only known unique process/layer pairs, exact display geometry AND a
             // positive AX hit owned by the fixture. Active system UI and unknown AX block.
@@ -230,19 +256,27 @@ func run() throws -> [String: Any] {
             }
             return rectangle.contains(location)
         }
-        if hit.map({ number($0, kCGWindowOwnerPID as String) == Double(pid) }) != true {
+        guard let hit, let bounds = hit[kCGWindowBounds as String] as? [String: Any],
+              let rectangle = CGRect(dictionaryRepresentation: bounds as CFDictionary), rectangle.contains(location),
+              let alpha = hit[kCGWindowAlpha as String] as? NSNumber, alpha.doubleValue.isFinite, alpha.doubleValue > 0,
+              hit[kCGWindowLayer as String] is NSNumber,
+              number(hit, kCGWindowOwnerPID as String) == Double(pid),
+              number(hit, kCGWindowNumber as String) == Double(expected) else {
             _ = fixtureOwnsSystemHit()
             let nativePID = hit.map { Int(number($0, kCGWindowOwnerPID as String)) }
             let nativeWindow = hit.map { Int(number($0, kCGWindowNumber as String)) }
             let nativeLayer = hit.map { Int(number($0, kCGWindowLayer as String)) }
-            throw CheckFailure(description: "Another application covers the test point; refusing to inject a click " +
+            throw CheckFailure(description: "The expected fixture surface is not topmost. Refusing input " +
                 "(expectedPID=\(pid), nativePID=\(nativePID.map(String.init) ?? "none"), " +
                 "nativeWindow=\(nativeWindow.map(String.init) ?? "none"), nativeLayer=\(nativeLayer.map(String.init) ?? "none"), " +
                 "systemAXHitPID=\(systemHitPID.map(String.init) ?? "unavailable"))")
         }
     }
     func currentWindow() throws -> [String: Any] {
-        guard let window = windows(try readState()).first(where: { number($0, "windowID") == Double(windowID) }) else {
+        let state = try readState()
+        try require(number(state, "pid") == Double(pid) && state["bundleID"] as? String == app.bundleIdentifier &&
+                    (0..<2).contains(ProcessInfo.processInfo.systemUptime - number(state, "uptime")), "Fixture state changed or is stale")
+        guard let window = windows(state).first(where: { number($0, "windowID") == Double(windowID) }) else {
             throw CheckFailure(description: "The original fixture window disappeared")
         }
         return window
@@ -259,10 +293,17 @@ func run() throws -> [String: Any] {
             number(try readState(), "escapeDowns") == before + 1
         }
     }
-    func click(_ location: CGPoint) throws {
+    func click(_ location: CGPoint, sheetID: CGWindowID? = nil) throws {
         try validate()
         try mouse(.mouseMoved, at: location, button: .left); pause(0.12)
-        try validatePoint(location)
+        if let sheetID {
+            let owner = try currentWindow()
+            try require(number(owner, "sheetID") == Double(sheetID) && number(owner, "sheetParentID") == Double(windowID)
+                        && owner["sheet"] as? Bool == true, "The sheet is no longer attached to the target")
+            let buttons = owner["sheetButtons"] as? [String: [String: Any]]
+            try require(buttons?["Cancel"].map(point) == location, "The native sheet Cancel button moved")
+        }
+        try validatePoint(location, surface: sheetID)
         try mouse(.leftMouseDown, at: location, button: .left); pause(0.09)
         try mouse(.leftMouseUp, at: location, button: .left)
     }
@@ -278,6 +319,63 @@ func run() throws -> [String: Any] {
         repeat { if try predicate() { return }; pause(0.05) } while ProcessInfo.processInfo.systemUptime < deadline
         throw CheckFailure(description: description)
     }
+    func verifySurvivors(_ final: [String: Any]) throws {
+        let others = windows(initial).filter { number($0, "windowID") != Double(windowID) }
+        let current = windows(final)
+        try require(!others.isEmpty && current.count == others.count, "Unexpected survivor count")
+        for other in others {
+            let matches = current.filter { number($0, "windowID") == number(other, "windowID") }
+            guard matches.count == 1, let minimized = other["minimized"] as? Bool,
+                  matches[0]["minimized"] as? Bool == minimized else {
+                throw CheckFailure(description: "Survivor identity or minimized state changed")
+            }
+        }
+    }
+    func verifyExit() throws {
+        try waitFor("Expected one graceful last-window quit", timeout: 5) { app.isTerminated }
+        let final = try readState()
+        try require(number(final, "pid") == Double(pid) && windows(final).isEmpty &&
+                    events(final).filter { $0 == "graceful quit requested" }.count == 1 &&
+                    events(final).contains("application will terminate"), "Missing clean last-window termination evidence")
+    }
+    func verifyNoQuit() throws -> [String: Any] {
+        pause(3.4)
+        let final = try readState()
+        try require(!app.isTerminated && NSRunningApplication(processIdentifier: pid) == app &&
+                    number(final, "pid") == Double(pid) && final["bundleID"] as? String == app.bundleIdentifier &&
+                    (0..<0.5).contains(ProcessInfo.processInfo.systemUptime - number(final, "uptime")) &&
+                    !events(final).contains("graceful quit requested"),
+                    "Unexpected quit request, exit or changed fixture")
+        return final
+    }
+    func middlePress(_ location: CGPoint, flags: CGEventFlags = [], age: Double = 0) throws {
+        try validatePoint(location)
+        try mouse(.otherMouseDown, at: location, button: .center, flags: flags, age: age)
+    }
+    func changeSurface(_ id: CGWindowID, cover: Bool) throws {
+        try validate()
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 0.12)
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &raw) == .success,
+              let list = raw as? [AXUIElement] else { throw CheckFailure(description: "No fixture AX windows") }
+        let matches = list.filter { item in
+            var identifier: CFTypeRef?
+            return AXUIElementCopyAttributeValue(item, kAXIdentifierAttribute as CFString, &identifier) == .success &&
+                identifier as? String == "mxlt-fixture-\(id)"
+        }
+        guard matches.count == 1 else { throw CheckFailure(description: "Fixture AX surface is ambiguous") }
+        if cover {
+            try require(AXUIElementPerformAction(matches[0], kAXRaiseAction as CFString) == .success, "Could not raise fixture cover")
+        } else {
+            guard let frame = target["frame"] as? [String: Any] else { throw CheckFailure(description: "Missing starting frame") }
+            var origin = point(frame)
+            origin.x += 24
+            guard let newOrigin = AXValueCreate(.cgPoint, &origin) else { throw CheckFailure(description: "Invalid position") }
+            try require(AXUIElementSetAttributeValue(matches[0], kAXPositionAttribute as CFString, newOrigin) == .success,
+                        "Could not move the fixture")
+        }
+    }
     app.activate(options: [.activateAllWindows]); pause(0.4)
     try validate()
     let originalScroll = scroll(try currentWindow())
@@ -288,19 +386,20 @@ func run() throws -> [String: Any] {
                 "The fixture is not frontmost; refusing to inject keyboard or button input")
     defer {
         // Release the injected physical button state even when a check fails mid-gesture.
+        if leftHeld { try? mouse(.leftMouseUp, at: lastPoint, button: .left) }
         if middleHeld { try? mouse(.otherMouseUp, at: lastPoint, button: .center) }
     }
     let start = ProcessInfo.processInfo.systemUptime
     switch scenario {
-    case "click", "passthrough-click":
+    case "click", "passthrough-click", "fast-click":
         try mouse(.mouseMoved, at: anchor, button: .center); pause(0.1)
-        try mouse(.otherMouseDown, at: anchor, button: .center); pause(0.07)
+        try middlePress(anchor); pause(scenario == "fast-click" ? 0.005 : 0.07)
         try mouse(.otherMouseUp, at: anchor, button: .center); pause(0.4)
         let after = try currentWindow()
         for counter in ["middleDowns", "middleUps", "middleClicks"] {
             try require(number(after, counter) - number(target, counter) == 1, "Short middle click must deliver exactly one \(counter)")
         }
-        let expectedReplays = scenario == "click" ? 1.0 : 0.0
+        let expectedReplays = scenario == "passthrough-click" ? 0.0 : 1.0
         for counter in ["replayedDowns", "replayedUps"] {
             try require(number(after, counter) - number(target, counter) == expectedReplays,
                         scenario == "click" ? "The click was not replayed by mxlt-utils; interception is unproven" : "Disabled/excluded scrolling unexpectedly replayed the click")
@@ -319,6 +418,7 @@ func run() throws -> [String: Any] {
         guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -48, wheel2: -48, wheel3: 0) else {
             throw CheckFailure(description: "Could not construct a native wheel event")
         }
+        try validatePoint(anchor)
         event.location = anchor
         event.flags = []
         event.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
@@ -330,7 +430,7 @@ func run() throws -> [String: Any] {
         try require(number(after, "offsetX") > number(originalScroll, "offsetX") && number(after, "offsetY") > number(originalScroll, "offsetY"), "Ordinary wheel input did not scroll the native view")
     case "scroll", "fast-scroll", "nested-scroll", "escape", "pin-target":
         try mouse(.mouseMoved, at: anchor, button: .center); pause(0.1)
-        try mouse(.otherMouseDown, at: anchor, button: .center); pause(0.1)
+        try middlePress(anchor); pause(0.1)
         var displaced = CGPoint(x: anchor.x + 65, y: anchor.y + 65)
         if scenario == "fast-scroll" {
             let display = NSScreen.screens.compactMap { screen -> CGRect? in
@@ -347,6 +447,7 @@ func run() throws -> [String: Any] {
             guard let other = windows(initial).first(where: { number($0, "windowID") != Double(windowID) }),
                   let frame = other["frame"] as? [String: Any] else { throw CheckFailure(description: "pin-target needs --windows=2") }
             displaced = CGPoint(x: number(frame, "x") + 10, y: number(frame, "y") + 100)
+            try validatePoint(displaced, surface: CGWindowID(number(other, "windowID")))
         }
         try mouse(.otherMouseDragged, at: displaced, button: .center); pause(0.4)
         let moving = scroll(try currentWindow())
@@ -407,7 +508,7 @@ func run() throws -> [String: Any] {
             try validate(); try validatePoint(anchor)
             let before = try currentWindow()
             try mouse(.mouseMoved, at: anchor, button: .center); pause(0.08)
-            try mouse(.otherMouseDown, at: anchor, button: .center); pause(0.07)
+            try middlePress(anchor); pause(0.07)
             try mouse(.otherMouseUp, at: anchor, button: .center); pause(0.35)
             let after = try currentWindow()
             for counter in ["middleDowns", "middleUps", "middleClicks"] {
@@ -436,7 +537,7 @@ func run() throws -> [String: Any] {
             }
         } else {
             try mouse(.mouseMoved, at: anchor, button: .center); pause(0.1)
-            try mouse(.otherMouseDown, at: anchor, button: .center); pause(0.1)
+            try middlePress(anchor); pause(0.1)
             let displaced = CGPoint(x: anchor.x + 65, y: anchor.y + 65)
             try mouse(.otherMouseDragged, at: displaced, button: .center); pause(0.35)
             try require(number(scroll(try currentWindow()), "taggedEvents") > number(originalScroll, "taggedEvents"),
@@ -460,9 +561,7 @@ func run() throws -> [String: Any] {
         }
     case "quit":
         try click(control("redClose"))
-        try waitFor("A clean final red-button close did not request graceful quit", timeout: 5) { app.isTerminated }
-        let final = try readState()
-        try require(events(final).contains("graceful quit requested") && events(final).contains("application will terminate"), "Fixture exited without evidence of graceful quit")
+        try verifyExit()
     case "cancel-close":
         try require(target["dirty"] as? Bool == true, "cancel-close needs a fixture launched with --dirty")
         try click(control("redClose"))
@@ -470,7 +569,9 @@ func run() throws -> [String: Any] {
         guard let buttons = try currentWindow()["sheetButtons"] as? [String: [String: Any]], let cancel = buttons["Cancel"] else {
             throw CheckFailure(description: "The native Cancel button was not exposed")
         }
-        try click(point(cancel)); pause(3.4)
+        guard let sheetID = CGWindowID(exactly: number(try currentWindow(), "sheetID")),
+              sheetID != 0, sheetID != windowID else { throw CheckFailure(description: "Missing distinct attached sheet identity") }
+        try click(point(cancel), sheetID: sheetID); pause(3.4)
         let canceled = try currentWindow()
         try require(!app.isTerminated && canceled["dirty"] as? Bool == true && canceled["sheet"] as? Bool == false,
                     "Cancel did not dismiss the sheet and preserve the dirty window")
@@ -479,22 +580,98 @@ func run() throws -> [String: Any] {
         try require(!cancelEvents.contains("graceful quit requested"), "A canceled close later requested quit")
     case "replacement", "remaining-window":
         if scenario == "remaining-window" { try require(windows(initial).count > 1, "remaining-window needs --windows=2") }
-        try click(control("redClose")); pause(3.4)
-        let final = try readState()
+        try click(control("redClose"))
+        let final = try verifyNoQuit()
         try require(!app.isTerminated && !windows(final).isEmpty, "A remaining or replacement window did not protect the fixture")
         try require(!events(final).contains("graceful quit requested"), "A remaining or replacement window received a quit request")
         try require(windows(final).allSatisfy { number($0, "windowID") != Double(windowID) }, "The target window did not actually close")
         if scenario == "remaining-window" {
-            try require(windows(final).count == windows(initial).count - 1, "The remaining-window count was unexpected")
+            try verifySurvivors(final)
+        } else {
+            try require(originalIDs.count == 1 && windows(final).count == 1 &&
+                        windows(final).allSatisfy { number($0, "windowID") > 0 && !originalIDs.contains(number($0, "windowID")) },
+                        "Replacement did not produce exactly one new window")
         }
-    case "tab-remains", "command-remains":
-        try require(number(target, "tabs") > 1, "This case needs --tabs=2")
-        if scenario == "tab-remains" { try click(control("tabClose")) } else {
-            try require(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, "Fixture lost keyboard focus")
+    case "tab-remains", "command-remains", "tab-last", "command-last",
+         "middle-tab-last", "middle-tab-remains", "middle-tab-window", "shift-bypass":
+        let remaining = scenario.hasSuffix("-remains")
+        let bypass = scenario == "shift-bypass"
+        let second = scenario == "middle-tab-window"
+        let middle = scenario.hasPrefix("middle-tab") || bypass
+        try require(number(target, "tabs") == (remaining ? 2 : 1) && originalIDs.count == (second ? 2 : 1),
+                    "Wrong --tabs or --windows configuration for tab case")
+        if middle {
+            let point = try control("tabBody")
+            try mouse(.mouseMoved, at: point, button: .center); pause(0.1)
+            let flags: CGEventFlags = bypass ? .maskShift : []
+            try middlePress(point, flags: flags); pause(0.12)
+            try mouse(.otherMouseUp, at: point, button: .center, flags: flags)
+        } else if scenario.hasPrefix("tab-") {
+            try click(control("tabClose"))
+        } else {
+            try validatePoint(anchor)
+            try require(try currentWindow()["key"] as? Bool == true, "The intended window is not key")
             try key(13, flags: .maskCommand)
         }
-        pause(0.6)
-        try require(!app.isTerminated && number(try currentWindow(), "tabs") == number(target, "tabs") - 1, "Closing one tab must keep its window and application")
+        if remaining || bypass || second {
+            let final = try verifyNoQuit()
+            if second { try verifySurvivors(final) }
+            else {
+                try require(number(try currentWindow(), "tabs") == 1, "The original window should have exactly one tab")
+            }
+        } else { try verifyExit() }
+        let final = try readState()
+        if !bypass {
+            try require(events(final).filter { $0 == "tab close requested" }.count == 1, "Expected exactly one tab close")
+        }
+        if middle {
+            try require(number(final, bypass ? "middleTabBypasses" : "middleTabActions") == 1, "Missing fixture middle-tab action")
+            let expected = bypass || arguments.contains("--scroll-disabled") ? 0.0 : 1.0
+            try require(number(final, "replayedTabActions") == expected, "Unexpected middle-tab delivery path")
+            if bypass {
+                try require(!events(final).contains("tab close requested") &&
+                            number(try currentWindow(), "replayedDowns") == 0, "Modified click did not bypass replay")
+            }
+        }
+    case "stale-replay", "covered-target", "moved-target", "rapid-cancel":
+        try mouse(.mouseMoved, at: anchor, button: .center); pause(0.1)
+        let age = scenario == "stale-replay" ? 0.32 : 0
+        try middlePress(anchor, age: age)
+        let pressedAt = ProcessInfo.processInfo.systemUptime
+        pause(0.05)
+        if scenario == "rapid-cancel" { try pressFixtureEscape() }
+        if scenario == "covered-target" {
+            guard originalIDs.count == 2, let other = originalIDs.first(where: { $0 != Double(windowID) }),
+                  let id = CGWindowID(exactly: other) else { throw CheckFailure(description: "Use --windows=2 for coverage") }
+            try changeSurface(id, cover: true)
+            pause(0.1)
+            try validatePoint(anchor, surface: id)
+        } else if scenario == "moved-target" {
+            try changeSurface(windowID, cover: false)
+            pause(0.15)
+            let moved = try currentWindow()["frame"] as? [String: Any] ?? [:]
+            let original = target["frame"] as? [String: Any] ?? [:]
+            try require(number(moved, "x") == number(original, "x") + 24, "No verified fixture movement")
+            try validatePoint(anchor)
+        }
+        try require(ProcessInfo.processInfo.systemUptime - pressedAt < 0.45, "Press too long to prove cancellation")
+        try mouse(.otherMouseUp, at: anchor, button: .center, age: age)
+        pause(0.35)
+        let canceledState = try readState()
+        try require(Set(windows(canceledState).map { number($0, "windowID") }) == originalIDs,
+                    "A window disappeared during the cancellation check")
+        for current in windows(canceledState) {
+            try require(number(current, "middleDowns") == 0 && number(current, "middleUps") == 0,
+                        "An invalidated press delivered a button event")
+        }
+        if scenario == "rapid-cancel" {
+            try middlePress(anchor); pause(0.06)
+            try mouse(.otherMouseUp, at: anchor, button: .center); pause(0.35)
+            let next = try currentWindow()
+            try require(number(next, "replayedDowns") == 1 && number(next, "replayedUps") == 1 &&
+                        number(next, "middleClicks") == 1, "Fresh click after cancellation failed")
+        }
+        _ = try verifyNoQuit()
     default: break
     }
     return ["case": scenario, "passed": true, "evidence": "synthetic CGEvent through the running app", "fixturePID": pid,
