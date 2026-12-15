@@ -50,32 +50,74 @@ enum CloseMonitorInput {
 @MainActor
 final class CloseMonitor {
     private let model: QuitModel
-    private let worker = CloseWorker()
+    private let worker: CloseWorker
+    private let timing: InputTiming
+    private let terminate: (NSRunningApplication, Bool) -> Bool
+    private let readPID: (NSRunningApplication) -> pid_t
+    private let applicationForPID: (pid_t) -> NSRunningApplication?
+    private let eligibility: ((NSRunningApplication) -> Bool)?
     private var eventMonitor: CFMachPort?
     private var eventSource: CFRunLoopSource?
     private var localMonitor: Any?
     private var started = false
     private var workspaceObservers: [NSObjectProtocol] = []
-    private var generation: UInt64 = 0
-    private var gesture: CloseGesture?
-    private var pressIdentity: EventIdentity?
-    private var hostedPanelIdentity: HostedPanelEventIdentity?
-    private var pressedButton: Int?
-    private var releasePending = false
-    private var applicationVisibility: CloseApplicationVisibility?
-    private var attemptApplication: NSRunningApplication?
-    private var verifiedCloseApplication: NSRunningApplication?
-    private var awaitingHide: (() -> Void)?
-    private var windowObservation: CloseWindowObservation?
+    private(set) var generation: UInt64 = 0
+    private struct Attempt {
+        enum Phase { case pressed, released, verified, awaitingHide }
+        let identity: EventIdentity
+        let application: NSRunningApplication
+        var visibility: CloseApplicationVisibility
+        let hostedPanel: HostedPanelEventIdentity?
+        let button: Int?
+        let intercepted: Bool
+        var gesture: CloseGesture?
+        var deadline: TimeInterval
+        var phase: Phase = .pressed
+        var awaitingHide: (() -> Void)?
+        var observation: CloseWindowObservation?
+
+        init(_ identity: EventIdentity, app: NSRunningApplication, deadline: TimeInterval,
+             hostedPanel: HostedPanelEventIdentity? = nil, button: Int? = nil,
+             intercepted: Bool = false, gesture: CloseGesture? = nil) {
+            self.identity = identity
+            application = app
+            visibility = CloseApplicationVisibility(identity: identity, bundleIdentifier: app.bundleIdentifier)
+            self.hostedPanel = hostedPanel
+            self.button = button
+            self.intercepted = intercepted
+            self.gesture = gesture
+            self.deadline = deadline
+        }
+    }
+    private var attempt: Attempt?
+    var hasPendingAttempt: Bool { attempt != nil }
+    private var verifiedCloseApplication: NSRunningApplication? {
+        guard let attempt, attempt.phase == .verified || attempt.phase == .awaitingHide else { return nil }
+        return attempt.application
+    }
     private var tapRecovery = TapRecovery()
     private var shortcutIntent: CloseShortcutIntent?
-    private var shortcutHit: AccessibilityClient.Hit?
+    private var shortcutHit: CloseProof?
     private var shortcutReadyToCheck = false
     private var shortcutConfirmationStarted = false
     private var candidateGeneration: UInt64 = 0
-    private var shortcutCandidate: (hit: AccessibilityClient.Hit, observation: CloseWindowObservation, processID: pid_t, bundleIdentifier: String?)?
+    private var shortcutCandidate: (hit: CloseProof, observation: CloseWindowObservation, processID: pid_t, bundleIdentifier: String?)?
 
-    init(model: QuitModel) { self.model = model }
+    init(model: QuitModel, worker: CloseWorker? = nil, timing: InputTiming = InputTiming(),
+         readPID: @escaping (NSRunningApplication) -> pid_t = { $0.processIdentifier },
+         applicationForPID: @escaping (pid_t) -> NSRunningApplication? = { NSRunningApplication(processIdentifier: $0) },
+         eligibility: ((NSRunningApplication) -> Bool)? = nil,
+         terminate: @escaping (NSRunningApplication, Bool) -> Bool = { app, force in
+             force ? app.forceTerminate() : app.terminate()
+         }) {
+        self.model = model
+        self.timing = timing
+        self.worker = worker ?? CloseWorker(now: timing.now)
+        self.readPID = readPID
+        self.applicationForPID = applicationForPID
+        self.eligibility = eligibility
+        self.terminate = terminate
+    }
 
     func start() {
         guard !started else { return }
@@ -99,7 +141,7 @@ final class CloseMonitor {
                                                      object: nil, queue: .main) { [weak self] notification in
             MainActor.assumeIsolated {
                 guard let self, let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                      self.applicationVisibility?.owns(processID: app.processIdentifier) == true else { return }
+                      self.attempt?.visibility.owns(processID: app.processIdentifier) == true else { return }
                 if let verified = self.verifiedCloseApplication { self.cancelClose(verified, reason: .windowSetChanged) }
                 else { self.invalidate() }
             }
@@ -165,9 +207,7 @@ final class CloseMonitor {
                 } else if CloseMonitorInput.interrupts(type) {
                     // Only the existence of an intervening press matters. Never inspect
                     // its contents or recipient; idle typing and secondary clicks do no work.
-                    if monitor.gesture != nil || monitor.releasePending || monitor.verifiedCloseApplication != nil || monitor.shortcutIntent != nil {
-                        monitor.invalidate()
-                    }
+                    monitor.interruptPendingClose()
                 } else { monitor.handle(type, event: event) }
             }
             return Unmanaged.passUnretained(event)
@@ -231,21 +271,12 @@ final class CloseMonitor {
 
     private func invalidate(replenishShortcutCandidate: Bool = true) {
         generation &+= 1
-        gesture = nil
-        pressIdentity = nil
-        hostedPanelIdentity = nil
-        pressedButton = nil
-        releasePending = false
-        applicationVisibility = nil
-        attemptApplication = nil
-        verifiedCloseApplication = nil
-        awaitingHide = nil
+        attempt?.observation?.stop()
+        attempt = nil
         shortcutIntent = nil
         shortcutHit = nil
         shortcutReadyToCheck = false
         shortcutConfirmationStarted = false
-        windowObservation?.stop()
-        windowObservation = nil
         worker.cancel(generation: generation)
         guard replenishShortcutCandidate else { return }
         // A shortcut consumes its cached window. Refill after the attempt ends so
@@ -253,8 +284,7 @@ final class CloseMonitor {
         let token = generation
         DispatchQueue.main.async { [weak self] in
             guard let self, token == self.generation, self.shortcutCandidate == nil,
-                  self.gesture == nil, !self.releasePending, self.shortcutIntent == nil,
-                  self.verifiedCloseApplication == nil else { return }
+                  self.attempt == nil, self.started else { return }
             self.refreshShortcutCandidate(NSWorkspace.shared.frontmostApplication)
         }
     }
@@ -269,26 +299,27 @@ final class CloseMonitor {
     /// receipt is completed only after that exact short-click pair has actually been posted.
     /// Synthetic event tags remain ignored by the passive tap.
     func beginInterceptedMiddleClick(_ event: CGEvent) -> UInt64? {
-        guard !CloseMonitorInput.isSynthetic(event), event.type == .otherMouseDown,
+        guard model.monitorRunning, model.effectiveEnabled, model.additionalCloseMethods,
+              !CloseMonitorInput.isSynthetic(event), event.type == .otherMouseDown,
               CloseMonitorInput.pointerButton(event.type, event: event) == 2 else { return nil }
-        handle(.otherMouseDown, event: event)
-        return gesture == nil ? nil : generation
+        handle(.otherMouseDown, event: event, intercepted: true)
+        return attempt?.gesture == nil ? nil : generation
     }
 
     func finishInterceptedMiddleClick(_ token: UInt64, release: CGEvent?) {
-        guard token == generation else { return }
+        guard token == generation, attempt?.intercepted == true, attempt?.gesture != nil else { return }
         guard let release, !CloseMonitorInput.isSynthetic(release), release.type == .otherMouseUp,
               CloseMonitorInput.pointerButton(release.type, event: release) == 2 else { invalidate(); return }
-        handle(.otherMouseUp, event: release)
+        handle(.otherMouseUp, event: release, intercepted: true)
     }
 
     func moveInterceptedMiddleClick(_ token: UInt64, to point: CGPoint) {
-        guard token == generation, let gesture else { return }
+        guard token == generation, attempt?.intercepted == true, let gesture = attempt?.gesture else { return }
         if !gesture.allowsDrag(toX: point.x, y: point.y) { invalidate() }
     }
 
     private func interruptPendingClose() {
-        if gesture != nil || releasePending || verifiedCloseApplication != nil || shortcutIntent != nil { invalidate() }
+        if hasPendingAttempt { invalidate() }
     }
 
     private func clearShortcutCandidate() {
@@ -300,7 +331,8 @@ final class CloseMonitor {
 
     private func refreshShortcutCandidate(_ app: NSRunningApplication?) {
         clearShortcutCandidate()
-        guard model.additionalCloseMethods, let app, isEligible(app) else { return }
+        guard started, attempt == nil, model.additionalCloseMethods, let app, isEligible(app),
+              app == NSWorkspace.shared.frontmostApplication else { return }
         let token = candidateGeneration
         worker.prepareCandidate(targetPID: app.processIdentifier, generation: token, onChange: { [weak self] _ in
             guard let self, token == self.candidateGeneration else { return }
@@ -331,71 +363,44 @@ final class CloseMonitor {
               let identity = EventIdentity(nativeProcessID: event.getIntegerValueField(.eventTargetUnixProcessID),
                                            eventWindowID: 0, windowOwnerProcessID: nil) else { interruptPendingClose(); return }
         let timestamp = TimeInterval(event.timestamp) / 1_000_000_000
-        if let candidate = shortcutCandidate, candidate.processID == identity.processID,
-           candidate.hit.application.processIdentifier == candidate.processID,
-           candidate.hit.application.bundleIdentifier == candidate.bundleIdentifier,
-           let currentApplication = NSRunningApplication(processIdentifier: identity.processID),
-           candidate.hit.application == currentApplication, isEligible(currentApplication) {
+        guard let candidate = shortcutCandidate, candidate.processID == identity.processID,
+              candidate.hit.application.processIdentifier == candidate.processID,
+              candidate.hit.application.bundleIdentifier == candidate.bundleIdentifier,
+              let app = applicationForPID(identity.processID),
+              candidate.hit.application == app, app == NSWorkspace.shared.frontmostApplication,
+              isEligible(app), var intent = CloseShortcutIntent(processID: identity.processID, startedAt: timestamp),
+              intent.request(processID: identity.processID, at: timestamp), intent.isReady(at: timing.now()) else {
+            // Without a pre-key target, capturing later could select a newly focused window.
+            clearShortcutCandidate()
             invalidate()
-            shortcutCandidate = nil
-            shortcutIntent = CloseShortcutIntent(processID: identity.processID, startedAt: timestamp)
-            _ = shortcutIntent?.request(processID: identity.processID, at: timestamp)
-            attemptApplication = candidate.hit.application
-            applicationVisibility = CloseApplicationVisibility(identity: identity, bundleIdentifier: candidate.hit.application.bundleIdentifier)
-            shortcutHit = candidate.hit
-            windowObservation = candidate.observation
-            let token = generation
-            let application = candidate.hit.application
-            candidate.observation.onChange = { [weak self] reason in
-                guard let self, token == self.generation, reason != .windowSetChanged else { return }
-                self.cancelClose(application, reason: reason)
-            }
-            observeShortcutDestruction(candidate.observation, token: token)
-            completeShortcutIfReady()
-        } else {
-            // Activation/AX notifications may not have supplied a usable window yet.
-            // Try a fresh capture, but never guess if it has already disappeared.
-            beginShortcutCapture(event, requestedAt: timestamp)
+            return
         }
+        invalidate()
         let token = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, timestamp + CloseSession.maximumDuration - ProcessInfo.processInfo.systemUptime)) { [weak self] in
-            guard let self, token == self.generation, self.shortcutIntent != nil else { return }
-            self.invalidate() // A tab may have closed normally while its window stayed open.
+        shortcutCandidate = nil
+        shortcutIntent = intent
+        let deadline = timestamp + CloseSession.maximumDuration
+        attempt = Attempt(identity, app: app, deadline: deadline)
+        attempt?.phase = .released
+        attempt?.observation = candidate.observation
+        candidate.observation.onChange = { [weak self] reason in
+            guard let self, token == self.generation, reason != .windowSetChanged else { return }
+            self.cancelClose(app, reason: reason)
+        }
+        observeShortcutDestruction(candidate.observation, token: token)
+        expireAttempt(token, deadline: deadline)
+        worker.takeCandidate(candidateGeneration, generation: token) { [weak self] valid in
+            guard let self, token == self.generation else { return }
+            guard valid else { self.invalidate(); return }
+            self.shortcutHit = candidate.hit
+            self.completeShortcutIfReady()
         }
     }
 
-    private func beginShortcutCapture(_ event: CGEvent, requestedAt: TimeInterval) {
-        invalidate()
-        let timestamp = TimeInterval(event.timestamp) / 1_000_000_000
-        guard let identity = EventIdentity(nativeProcessID: event.getIntegerValueField(.eventTargetUnixProcessID),
-                                           eventWindowID: 0, windowOwnerProcessID: nil),
-              let app = NSRunningApplication(processIdentifier: identity.processID), isEligible(app) else { return }
-        let token = generation
-        shortcutIntent = CloseShortcutIntent(processID: identity.processID, startedAt: timestamp)
-        _ = shortcutIntent?.request(processID: identity.processID, at: requestedAt)
-        attemptApplication = app
-        applicationVisibility = CloseApplicationVisibility(identity: identity, bundleIdentifier: app.bundleIdentifier)
-        worker.shortcutWindow(eventTime: timestamp, targetPID: identity.processID, generation: token) { [weak self] hit in
-            guard let self, token == self.generation else { return }
-            guard let hit, self.matchesAttemptApplication(hit.application), self.isEligible(hit.application) else {
-                self.invalidate(); return
-            }
-            self.worker.prepareObservation(hit: hit, generation: token, watchFocus: true, onChange: { [weak self] reason in
-                guard let self, token == self.generation else { return }
-                // Native close changes focus and destroys the target. Only sheets and
-                // replacement windows invalidate a matched shortcut at this stage.
-                if reason == .windowSetChanged && self.shortcutIntent?.requestedAt != nil { return }
-                if let verified = self.verifiedCloseApplication { self.cancelClose(verified, reason: reason) }
-                else { self.invalidate() }
-            }) { [weak self] observation in
-                guard let self, token == self.generation else { return }
-                guard let observation else { self.invalidate(); return }
-                self.windowObservation = observation
-                self.observeShortcutDestruction(observation, token: token)
-                observation.start()
-                self.shortcutHit = hit
-                self.completeShortcutIfReady()
-            }
+    private func expireAttempt(_ token: UInt64, deadline: TimeInterval) {
+        timing.schedule(deadline - timing.now()) { [weak self] in
+            guard let self, token == self.generation, self.attempt?.deadline == deadline else { return }
+            self.invalidate()
         }
     }
 
@@ -403,12 +408,12 @@ final class CloseMonitor {
         guard let hit = shortcutHit, let requestedAt = shortcutIntent?.requestedAt, !shortcutConfirmationStarted else { return }
         guard matchesAttemptApplication(hit.application), isEligible(hit.application) else { invalidate(); return }
         if verifiedCloseApplication == nil {
-            guard shortcutIntent?.isReady(at: ProcessInfo.processInfo.systemUptime) == true else { invalidate(); return }
-            verifiedCloseApplication = hit.application
+            guard shortcutIntent?.isReady(at: timing.now()) == true else { invalidate(); return }
+            attempt?.phase = .verified
             // Some apps retain closed NSWindows and do not promptly emit destroyed.
             // Use the existing sampling cadence as a fallback, after native key handling.
             let token = generation
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            timing.schedule(0.1) { [weak self] in
                 guard let self, token == self.generation else { return }
                 self.shortcutReadyToCheck = true
                 self.completeShortcutIfReady()
@@ -429,13 +434,14 @@ final class CloseMonitor {
 
     private func applicationDidHide(_ notification: Notification) {
         let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-        switch applicationVisibility?.applicationDidHide(processID: app?.processIdentifier,
-                                                         at: ProcessInfo.processInfo.systemUptime) {
+        switch attempt?.visibility.applicationDidHide(processID: app?.processIdentifier,
+                                                         at: timing.now()) {
         case .preserveMatchedRelease:
             // Native release has matched, but a positive AX hit is still mandatory. Keeping
             // this evidence lets a hide notification arrive before the worker's hit callback.
-            let resume = awaitingHide
-            awaitingHide = nil
+            let resume = attempt?.awaitingHide
+            attempt?.awaitingHide = nil
+            if resume != nil { attempt?.phase = .verified }
             resume?()
         case .cancel:
             if let app = verifiedCloseApplication { cancelClose(app, reason: .applicationHidden) }
@@ -446,12 +452,12 @@ final class CloseMonitor {
     }
 
     private func allowsHiddenClose(_ app: NSRunningApplication) -> Bool {
-        applicationVisibility?.allowsHiddenState(processID: app.processIdentifier,
+        attempt?.visibility.allowsHiddenState(processID: app.processIdentifier,
                                                   bundleIdentifier: app.bundleIdentifier,
-                                                  at: ProcessInfo.processInfo.systemUptime) == true
+                                                  at: timing.now()) == true
     }
 
-    private func handle(_ type: CGEventType, event: CGEvent) {
+    func handle(_ type: CGEventType, event: CGEvent, intercepted: Bool = false) {
         guard let button = CloseMonitorInput.pointerButton(type, event: event) else { return }
         // CGEvent already uses the same top-left global display coordinates as Accessibility.
         let point = event.location
@@ -464,8 +470,13 @@ final class CloseMonitor {
             (button == 0 && modifiers == .maskShift && model.forceQuitEnabled ? .force : .bypass)
         switch type {
         case .leftMouseDown, .otherMouseDown:
-            invalidate()
+            guard intent != .bypass, model.effectiveEnabled, model.monitorRunning,
+                  button == 0 || model.additionalCloseMethods else { interruptPendingClose(); return }
+            invalidate(replenishShortcutCandidate: false)
+            clearShortcutCandidate()
+            // Read only this stamped ID while a fast close can still identify its owner.
             let owner = windowOwner(eventWindow)
+            var hostedPanelIdentity: HostedPanelEventIdentity?
             let directIdentity = EventIdentity(nativeProcessID: targetValue, eventWindowID: eventWindow,
                                                windowOwnerProcessID: owner)
             if directIdentity == nil, button == 0, intent == .normal,
@@ -476,63 +487,53 @@ final class CloseMonitor {
                     windowOwnerProcessID: owner, ownerBundleIdentifier: host.bundleIdentifier,
                     recipientBundleIdentifier: recipient.bundleIdentifier, recipientExecutable: recipient.executableURL?.path)
             }
-            guard button == 0 || model.additionalCloseMethods,
-                  let identity = directIdentity ?? hostedPanelIdentity?.host,
-                  let app = NSRunningApplication(processIdentifier: identity.processID),
-                  isEligible(app) else { return }
-            pressIdentity = identity
-            pressedButton = button
-            gesture = CloseGesture(x: point.x, y: point.y, timestamp: timestamp,
-                                   targetProcessID: identity.processID, modifiers: intent)
-            guard gesture != nil else { return }
-            applicationVisibility = CloseApplicationVisibility(identity: identity, bundleIdentifier: app.bundleIdentifier)
-            attemptApplication = app
-            worker.mouseDown(point: point, eventTime: timestamp, targetPID: identity.processID, generation: generation,
-                             includingTabs: model.additionalCloseMethods && intent == .normal,
-                             middleClick: button == 2, includingDialogCancel: button == 0 && intent == .normal,
-                             verifiedHostedPanel: hostedPanelIdentity != nil)
-            let token = generation
-            DispatchQueue.main.asyncAfter(deadline: .now() + CloseGesture.maximumDuration) { [weak self] in
-                guard let self, token == self.generation, self.gesture != nil else { return }
-                self.invalidate()
-            }
-        case .leftMouseDragged, .otherMouseDragged:
-            guard pressedButton == button else { invalidate(); return }
-            if let gesture, !gesture.allowsDrag(toX: point.x, y: point.y) { invalidate() }
-        case .leftMouseUp, .otherMouseUp:
-            let owner = windowOwner(eventWindow)
-            let releaseMatches = hostedPanelIdentity?.matchesRelease(nativeProcessID: targetValue, eventWindowID: eventWindow,
-                                                                      windowOwnerProcessID: owner)
-                ?? pressIdentity?.matchesRelease(nativeProcessID: targetValue, eventWindowID: eventWindow,
-                                                 windowOwnerProcessID: owner) ?? false
-            guard pressedButton == button, let identity = pressIdentity,
-                  releaseMatches,
-                  let action = gesture?.actionOnRelease(x: point.x, y: point.y, timestamp: timestamp,
-                                                       targetProcessID: identity.processID, modifiers: intent)
+            guard let identity = directIdentity ?? hostedPanelIdentity?.host,
+                  let app = applicationForPID(identity.processID),
+                  isEligible(app, checkTrust: false),
+                  let gesture = CloseGesture(x: point.x, y: point.y, timestamp: timestamp,
+                                             targetProcessID: identity.processID, modifiers: intent)
             else { invalidate(); return }
-            gesture = nil
-            pressIdentity = nil
-            hostedPanelIdentity = nil
-            pressedButton = nil
+            let deadline = timestamp + CloseGesture.maximumDuration
+            attempt = Attempt(identity, app: app, deadline: deadline, hostedPanel: hostedPanelIdentity,
+                              button: button, intercepted: intercepted, gesture: gesture)
+            let press = CloseWorker.Press(point: point, eventTime: timestamp, targetPID: identity.processID,
+                includingTabs: model.additionalCloseMethods && intent == .normal, middleClick: button == 2,
+                includingDialogCancel: button == 0 && intent == .normal, verifiedHostedPanel: hostedPanelIdentity != nil)
+            worker.mouseDown(press, generation: generation)
+            expireAttempt(generation, deadline: deadline)
+        case .leftMouseDragged, .otherMouseDragged:
+            guard let attempt, let gesture = attempt.gesture else { return }
+            if attempt.button != button || !gesture.allowsDrag(toX: point.x, y: point.y) { invalidate() }
+        case .leftMouseUp, .otherMouseUp:
+            guard let press = attempt, press.phase == .pressed, press.intercepted == intercepted else { return }
+            guard press.button == button, let action = press.gesture?.actionOnRelease(
+                x: point.x, y: point.y, timestamp: timestamp, targetProcessID: press.identity.processID, modifiers: intent)
+            else { invalidate(); return }
+            let owner = windowOwner(eventWindow)
+            let matches = press.hostedPanel?.matchesRelease(nativeProcessID: targetValue, eventWindowID: eventWindow,
+                                                            windowOwnerProcessID: owner)
+                ?? press.identity.matchesRelease(nativeProcessID: targetValue, eventWindowID: eventWindow,
+                                                windowOwnerProcessID: owner)
+            guard matches else { invalidate(); return }
             let force = action == .force
-            applicationVisibility?.recordMatchedRelease(at: timestamp, permitsHiddenClose: !force && button == 0)
             let token = generation
             let validUntil = timestamp + (force ? 0.8 : CloseSession.maximumDuration)
-            releasePending = true
-            worker.mouseUp(point: point, eventTime: timestamp, generation: token) { [weak self] hit in
-                guard let self, token == self.generation else { return }
-                guard self.matchesAttemptApplication(hit.application) else { self.invalidate(); return }
-                self.releasePending = false
-                self.verifiedCloseApplication = hit.application
-                // macOS can update isHidden before delivering didHide. Wait for that exact
-                // transition without doing more AX work or granting permission to quit.
+            attempt?.gesture = nil
+            attempt?.phase = .released
+            attempt?.deadline = validUntil
+            attempt?.visibility.recordMatchedRelease(at: timestamp, permitsHiddenClose: !force && button == 0)
+            expireAttempt(token, deadline: validUntil)
+            worker.mouseUp(point: point, eventTime: timestamp, generation: token, force: force) { [weak self] result in
+                guard let self, token == self.generation, self.attempt?.phase == .released else { return }
+                guard case let .hit(hit) = result, self.matchesAttemptApplication(hit.application) else {
+                    self.invalidate()
+                    return
+                }
+                self.attempt?.phase = .verified
                 if !force && hit.allowsApplicationHide && hit.application.isHidden && !self.allowsHiddenClose(hit.application) {
-                    self.awaitingHide = { [weak self] in
+                    self.attempt?.phase = .awaitingHide
+                    self.attempt?.awaitingHide = { [weak self] in
                         self?.confirmVerifiedClose(hit: hit, force: false, token: token, validUntil: validUntil)
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, validUntil - ProcessInfo.processInfo.systemUptime)) { [weak self] in
-                        guard let self, token == self.generation, self.awaitingHide != nil else { return }
-                        self.cancelClose(hit.application, reason: .expired)
                     }
                     return
                 }
@@ -542,10 +543,10 @@ final class CloseMonitor {
         }
     }
 
-    private func confirmVerifiedClose(hit: AccessibilityClient.Hit, force: Bool, token: UInt64, validUntil: TimeInterval) {
+    private func confirmVerifiedClose(hit: CloseProof, force: Bool, token: UInt64, validUntil: TimeInterval) {
         guard token == generation else { return }
         guard matchesAttemptApplication(hit.application) else { invalidate(); return }
-        guard ProcessInfo.processInfo.systemUptime < validUntil else {
+        guard timing.now() < validUntil else {
             cancelClose(hit.application, reason: .expired)
             return
         }
@@ -559,12 +560,12 @@ final class CloseMonitor {
             guard hit.trigger.allowsForceQuit else { invalidate(); return }
             self.requestQuit(hit.application, force: true, generation: token, validUntil: validUntil)
         } else {
-            self.worker.prepareObservation(hit: hit, generation: token, onChange: { [weak self] reason in
+            self.worker.prepareObservation(generation: token, onChange: { [weak self] reason in
                 guard let self, self.generation == token else { return }
                 self.cancelClose(hit.application, reason: reason)
             }) { [weak self] observation in
                 guard let self, self.generation == token else { return }
-                guard ProcessInfo.processInfo.systemUptime < validUntil else {
+                guard self.timing.now() < validUntil else {
                     self.cancelClose(hit.application, reason: .expired)
                     return
                 }
@@ -573,15 +574,15 @@ final class CloseMonitor {
                     self.invalidate()
                     return
                 }
-                self.windowObservation = observation
+                self.attempt?.observation = observation
                 observation.start()
                 self.startConfirmation(hit: hit, token: token, validUntil: validUntil)
             }
         }
     }
 
-    private func startConfirmation(hit: AccessibilityClient.Hit, token: UInt64, validUntil: TimeInterval) {
-        worker.confirm(hit: hit, behavior: hit.trigger.behavior(configured: model.behavior), generation: token) { [weak self] decision, checkedAt, confirmedHidden in
+    private func startConfirmation(hit: CloseProof, token: UInt64, validUntil: TimeInterval) {
+        worker.confirm(behavior: hit.trigger.behavior(configured: model.behavior), generation: token, deadline: validUntil) { [weak self] decision, checkedAt, confirmedHidden in
             guard let self, self.generation == token else { return }
             switch decision {
             case .quit:
@@ -603,8 +604,10 @@ final class CloseMonitor {
         return (window[kCGWindowOwnerPID as String] as? NSNumber)?.int64Value
     }
 
-    private func isEligible(_ app: NSRunningApplication, allowsVerifiedHiddenClose: Bool = false) -> Bool {
-        model.effectiveEnabled && model.accessibilityGranted && AXIsProcessTrusted() && model.monitorRunning &&
+    private func isEligible(_ app: NSRunningApplication, allowsVerifiedHiddenClose: Bool = false, checkTrust: Bool = true) -> Bool {
+        guard model.effectiveEnabled, model.accessibilityGranted, model.monitorRunning else { return false }
+        if let eligibility { return eligibility(app) }
+        return (!checkTrust || AXIsProcessTrusted()) &&
         AppProtection.isEligible(bundleIdentifier: app.bundleIdentifier,
                                  processID: app.processIdentifier,
                                  ownProcessID: ProcessInfo.processInfo.processIdentifier,
@@ -618,8 +621,8 @@ final class CloseMonitor {
     private func matchesAttemptApplication(_ app: NSRunningApplication) -> Bool {
         // AppKit recommends object equality for process identity. Also pin the native PID:
         // automatic termination can change the PID represented by a retained application.
-        guard let attemptApplication, app == attemptApplication else { return false }
-        return applicationVisibility?.matchesApplication(processID: app.processIdentifier,
+        guard let attempt, app == attempt.application else { return false }
+        return attempt.visibility.matchesApplication(processID: readPID(app),
                                                           bundleIdentifier: app.bundleIdentifier) == true
     }
 
@@ -632,7 +635,7 @@ final class CloseMonitor {
                              validUntil: TimeInterval, confirmedHidden: Bool = false) {
         guard token == generation else { return }
         guard matchesAttemptApplication(app) else { invalidate(); return }
-        guard ProcessInfo.processInfo.systemUptime < validUntil else {
+        guard timing.now() < validUntil else {
             cancelClose(app, reason: .expired)
             return
         }
@@ -644,7 +647,7 @@ final class CloseMonitor {
         else { invalidate(); return }
         invalidate() // One request per click. A rejected/canceled graceful quit is never retried.
         let name = app.localizedName ?? "Application"
-        let sent = force ? app.forceTerminate() : app.terminate()
+        let sent = terminate(app, force)
         model.record(sent ? (force ? "Requested force quit for \(name)." : "Asked \(name) to quit.")
                           : "\(name) did not accept the quit request.")
     }
@@ -663,182 +666,5 @@ extension CloseCancellationReason {
         case .alreadyFinished: "the close attempt had already finished"
         case .applicationHidden: "an application was hidden without a verified hide-on-close confirmation"
         }
-    }
-}
-
-/// Queue-confined state keeps slow or unresponsive AX servers away from the main run loop.
-private final class CloseWorker {
-    private let queue = DispatchQueue(label: "com.mxlted.mxlt-utils.quit.accessibility", qos: .userInitiated)
-    private lazy var client = AccessibilityClient()
-    private var generation: UInt64 = 0
-    private var down: AccessibilityClient.Hit?
-    private var downTime: TimeInterval = 0
-    private var candidateGeneration: UInt64 = 0
-
-    func cancelCandidate(generation: UInt64) {
-        queue.async { self.candidateGeneration = generation }
-    }
-
-    func prepareCandidate(targetPID: pid_t, generation: UInt64,
-                          onChange: @escaping @MainActor (CloseCancellationReason) -> Void,
-                          completion: @escaping @MainActor ((hit: AccessibilityClient.Hit, observation: CloseWindowObservation, processID: pid_t, bundleIdentifier: String?)?) -> Void) {
-        queue.async {
-            guard self.candidateGeneration == generation else { return }
-            guard let hit = self.client.shortcutWindow(eventTime: ProcessInfo.processInfo.systemUptime, targetPID: targetPID),
-                  let observation = CloseWindowObservation(hit: hit, watchFocus: true, onChange: onChange) else {
-                DispatchQueue.main.async { completion(nil) }
-                return
-            }
-            DispatchQueue.main.async { completion((hit, observation, targetPID, hit.application.bundleIdentifier)) }
-        }
-    }
-
-    func cancel(generation: UInt64) {
-        queue.async { self.generation = generation; self.down = nil }
-    }
-
-    func mouseDown(point: CGPoint, eventTime: TimeInterval, targetPID: pid_t, generation: UInt64,
-                   includingTabs: Bool, middleClick: Bool, includingDialogCancel: Bool, verifiedHostedPanel: Bool) {
-        queue.async {
-            guard self.generation == generation else { return }
-            self.downTime = eventTime
-            self.down = self.client.closeButton(at: point, eventTime: eventTime, targetPID: targetPID,
-                                                includingTabs: includingTabs, middleClick: middleClick,
-                                                includingDialogCancel: includingDialogCancel,
-                                                verifiedHostedPanel: verifiedHostedPanel)
-            if verifiedHostedPanel && self.down?.trigger != .dialogCancel { self.down = nil }
-        }
-    }
-
-    func shortcutWindow(eventTime: TimeInterval, targetPID: pid_t, generation: UInt64,
-                        completion: @escaping @MainActor (AccessibilityClient.Hit?) -> Void) {
-        queue.async {
-            guard self.generation == generation else { return }
-            let hit = self.client.shortcutWindow(eventTime: eventTime, targetPID: targetPID)
-            DispatchQueue.main.async { completion(hit) }
-        }
-    }
-
-    func mouseUp(point: CGPoint, eventTime: TimeInterval, generation: UInt64,
-                 completion: @escaping @MainActor (AccessibilityClient.Hit) -> Void) {
-        queue.async {
-            defer { self.down = nil }
-            guard self.generation == generation, let hit = self.down,
-                  eventTime >= self.downTime, eventTime - self.downTime <= 3,
-                  ProcessInfo.processInfo.systemUptime - eventTime <= 0.8,
-                  hit.buttonFrame.contains(point) else { return }
-            DispatchQueue.main.async { completion(hit) }
-        }
-    }
-
-    func confirm(hit: AccessibilityClient.Hit, behavior: CloseBehavior, generation: UInt64,
-                 completion: @escaping @MainActor (CloseDecision, TimeInterval, Bool) -> Void) {
-        queue.async {
-            guard self.generation == generation else { return }
-            let session = CloseSession(behavior: behavior, startedAt: ProcessInfo.processInfo.systemUptime,
-                                       allowsApplicationHide: hit.allowsApplicationHide)
-            self.poll(hit: hit, session: session, generation: generation, completion: completion)
-        }
-    }
-
-    func prepareObservation(hit: AccessibilityClient.Hit, generation: UInt64, watchFocus: Bool = false,
-                            onChange: @escaping @MainActor (CloseCancellationReason) -> Void,
-                            completion: @escaping @MainActor (CloseWindowObservation?) -> Void) {
-        queue.async {
-            guard self.generation == generation else { return }
-            let observation = CloseWindowObservation(hit: hit, watchFocus: watchFocus, onChange: onChange)
-            DispatchQueue.main.async { completion(observation) }
-        }
-    }
-
-    private func poll(hit: AccessibilityClient.Hit, session: CloseSession, generation: UInt64,
-                      recovery: DialogCloseReadRecovery = DialogCloseReadRecovery(),
-                      completion: @escaping @MainActor (CloseDecision, TimeInterval, Bool) -> Void) {
-        guard self.generation == generation else { return }
-        var session = session
-        let snapshot = client.snapshot(for: hit)
-        var recovery = recovery
-        let retry = recovery.prepareRetry(session: &session, verifiedHostedPanel: hit.verifiedHostedPanel,
-                                          trigger: hit.trigger, snapshot: snapshot, error: client.snapshotError)
-        if !retry {
-            let checkedAt = ProcessInfo.processInfo.systemUptime
-            let decision = session.evaluate(snapshot: snapshot, now: checkedAt)
-            switch decision {
-            case .quit, .cancel:
-                DispatchQueue.main.async { completion(decision, checkedAt, snapshot.applicationHidden) }
-                return
-            case .wait: break
-            }
-        }
-        // Schedule from completion, so slow AX reads never build a backlog. Retries keep
-        // the original session/deadline and active window/sheet observers; failed reads
-        // authorize nothing and fresh snapshots must cover a complete confirmation interval.
-        queue.asyncAfter(deadline: .now() + 0.1) {
-            self.poll(hit: hit, session: session, generation: generation, recovery: recovery, completion: completion)
-        }
-    }
-}
-
-/// Once registered, creation notifications also catch replacements between snapshots.
-/// Registration is worker-only; source activation and removal are main-thread-only.
-private final class CloseWindowObservation {
-    private final class Relay {
-        var onChange: @MainActor (CloseCancellationReason) -> Void
-        var onWindowDestroyed: (@MainActor () -> Void)?
-        init(_ onChange: @escaping @MainActor (CloseCancellationReason) -> Void) { self.onChange = onChange }
-    }
-    private let observer: AXObserver
-    private let relay: Relay
-    @MainActor var onChange: @MainActor (CloseCancellationReason) -> Void {
-        get { relay.onChange }
-        set { relay.onChange = newValue }
-    }
-    @MainActor var onWindowDestroyed: (@MainActor () -> Void)? {
-        get { relay.onWindowDestroyed }
-        set { relay.onWindowDestroyed = newValue }
-    }
-
-    init?(hit: AccessibilityClient.Hit, watchFocus: Bool = false, onChange: @escaping @MainActor (CloseCancellationReason) -> Void) {
-        relay = Relay(onChange)
-        var result: AXObserver?
-        let error = AXObserverCreate(hit.application.processIdentifier, { _, _, notification, context in
-            guard let context else { return }
-            let relay = Unmanaged<Relay>.fromOpaque(context).takeUnretainedValue()
-            if notification as String == kAXUIElementDestroyedNotification {
-                MainActor.assumeIsolated {
-                    if let onWindowDestroyed = relay.onWindowDestroyed { onWindowDestroyed() }
-                    else { relay.onChange(.windowSetChanged) }
-                }
-                return
-            }
-            let reason: CloseCancellationReason
-            switch notification as String {
-            case kAXSheetCreatedNotification: reason = .blockingUI
-            case kAXFocusedWindowChangedNotification: reason = .windowSetChanged
-            default: reason = .replacementWindow
-            }
-            MainActor.assumeIsolated { relay.onChange(reason) }
-        }, &result)
-        guard error == .success, let result else { return nil }
-        observer = result
-        let context = Unmanaged.passUnretained(relay).toOpaque()
-        guard AXObserverAddNotification(observer, hit.appElement, kAXWindowCreatedNotification as CFString, context) == .success
-        else { return nil }
-        // Window creation support is mandatory. Sheet support varies; snapshots also detect sheets.
-        AXObserverAddNotification(observer, hit.appElement, kAXSheetCreatedNotification as CFString, context)
-        if watchFocus {
-            guard AXObserverAddNotification(observer, hit.appElement, kAXFocusedWindowChangedNotification as CFString, context) == .success
-            else { return nil }
-            guard AXObserverAddNotification(observer, hit.window, kAXUIElementDestroyedNotification as CFString, context) == .success
-            else { return nil }
-        }
-    }
-
-    @MainActor func start() {
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-    }
-
-    @MainActor func stop() {
-        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
     }
 }

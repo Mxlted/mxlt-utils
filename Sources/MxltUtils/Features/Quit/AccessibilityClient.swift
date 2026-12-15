@@ -40,6 +40,7 @@ final class AccessibilityClient {
     private let uptime: () -> TimeInterval
     private let system = AXUIElementCreateSystemWide()
     private var deadline: TimeInterval = 0
+    private(set) var hitTestAt: TimeInterval = .infinity
     private(set) var snapshotError: AXError?
 
     init(readAttribute: @escaping AttributeReader = { element, attribute in
@@ -104,6 +105,7 @@ final class AccessibilityClient {
               now - eventTime < 0.5, !middleClick || includingTabs else { return nil }
         do {
             let (error, result) = findElement(system, point)
+            hitTestAt = uptime()
             guard error == .success, var button = result else { return nil }
             if middleClick {
                 return try middleTabControl(hit: button, at: point, targetPID: targetPID)
@@ -394,6 +396,19 @@ final class AccessibilityClient {
             return CloseControl(appElement: app, window: window, initialWindows: initialWindows,
                                 buttonFrame: .zero, trigger: .keyboardShortcut)
         } catch { return nil }
+    }
+
+    /// A still-present candidate must remain focused. If the shortcut already
+    /// removed it, only a completely empty list can proceed to confirmation.
+    func shortcutStillMatches(_ hit: Hit) -> Bool {
+        deadline = uptime() + 0.45
+        do {
+            let current = try windows(hit.appElement)
+            if current.isEmpty { return hit.initialWindows.count == 1 }
+            guard current.contains(where: { CFEqual($0, hit.window) }),
+                  let focused = try element(hit.appElement, kAXFocusedWindowAttribute) else { return false }
+            return CFEqual(focused, hit.window)
+        } catch { return false }
     }
 
     func snapshot(for hit: Hit) -> CloseSnapshot {

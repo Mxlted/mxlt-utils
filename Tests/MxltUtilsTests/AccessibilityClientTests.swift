@@ -93,6 +93,25 @@ final class AccessibilityClientTests: XCTestCase {
         }
     }
 
+    func testShortcutCannotAdoptAnotherFocusedWindowOrMissingEvidence() {
+        for (windows, focused, expected) in [
+            ([target, other], other, false), ([other], other, false), ([target], target, true),
+            ([target, target], target, false), ([], target, true)
+        ] {
+            let client = AccessibilityClient(readAttribute: { _, attribute in
+                switch attribute as String {
+                case kAXWindowsAttribute: return (.success, windows as NSArray)
+                case kAXFocusedWindowAttribute: return (.success, focused)
+                default: return (.failure, nil)
+                }
+            })
+            XCTAssertEqual(client.shortcutStillMatches(hit()), expected)
+            if windows.isEmpty {
+                XCTAssertFalse(client.shortcutStillMatches(hit(initialWindows: [target, other])))
+            }
+        }
+    }
+
     func testDuplicateWindowIdentitiesFailBeforeModalChecks() {
         XCTAssertFalse(snapshot([windowList([other, other])], initialWindows: [target, other]).isReliable)
     }
