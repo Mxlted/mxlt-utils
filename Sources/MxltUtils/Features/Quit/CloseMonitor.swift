@@ -48,7 +48,19 @@ enum CloseMonitorInput {
 
 /// Observes clicks; never swallows, rewrites, or synthesizes a user's input.
 @MainActor
-final class CloseMonitor {
+protocol QuitMonitoring: AnyObject {
+    func start()
+    func stop()
+    func retry()
+    func invalidateContext()
+    func cancelForAuxiliaryInput()
+    func beginInterceptedMiddleClick(_ event: CGEvent, pin: MiddleScrollWindowSnapshot?) -> UInt64?
+    func finishInterceptedMiddleClick(_ token: UInt64, release: CGEvent?)
+    func moveInterceptedMiddleClick(_ token: UInt64, to point: CGPoint)
+}
+
+@MainActor
+final class CloseMonitor: QuitMonitoring {
     private let model: QuitModel
     private let worker: CloseWorker
     private let timing: InputTiming
@@ -122,47 +134,38 @@ final class CloseMonitor {
     func start() {
         guard !started else { return }
         started = true
-        model.onConfigurationChange = { [weak self] in self?.reconfigure() }
-        model.onMonitoringRetry = { [weak self] in self?.reconfigure() }
         let center = NSWorkspace.shared.notificationCenter
-        for notification in [NSWorkspace.willSleepNotification,
-                             NSWorkspace.screensDidSleepNotification,
-                             NSWorkspace.sessionDidResignActiveNotification,
-                             NSWorkspace.activeSpaceDidChangeNotification] {
-            workspaceObservers.append(center.addObserver(forName: notification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.invalidate(replenishShortcutCandidate: false); self?.clearShortcutCandidate() }
-            })
-        }
         workspaceObservers.append(center.addObserver(forName: NSWorkspace.didHideApplicationNotification,
                                                      object: nil, queue: .main) { [weak self] notification in
-            MainActor.assumeIsolated { self?.applicationDidHide(notification) }
+            let pid = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            MainActor.assumeIsolated { self?.applicationDidHide(pid) }
         })
         workspaceObservers.append(center.addObserver(forName: NSWorkspace.didUnhideApplicationNotification,
                                                      object: nil, queue: .main) { [weak self] notification in
+            let pid = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
             MainActor.assumeIsolated {
-                guard let self, let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                      self.attempt?.visibility.owns(processID: app.processIdentifier) == true else { return }
+                guard let self, self.attempt?.visibility.owns(processID: pid) == true else { return }
                 if let verified = self.verifiedCloseApplication { self.cancelClose(verified, reason: .windowSetChanged) }
                 else { self.invalidate() }
             }
         })
         workspaceObservers.append(center.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                                                      object: nil, queue: .main) { [weak self] notification in
-            MainActor.assumeIsolated {
-                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                self?.refreshShortcutCandidate(app)
-            }
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated { self?.refreshShortcutCandidate(app) }
         })
-        for notification in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
-                             NSWorkspace.sessionDidBecomeActiveNotification] {
-            workspaceObservers.append(center.addObserver(forName: notification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshShortcutCandidate(NSWorkspace.shared.frontmostApplication) }
-            })
-        }
-        // Permission refresh belongs to the app coordinator; this feature owns only
-        // its event tap and close-related notifications while it is started.
-        model.refreshPermission()
         reconfigure()
+    }
+
+    func retry() {
+        guard started else { return }
+        reconfigure()
+    }
+
+    func invalidateContext() {
+        guard started else { return }
+        invalidate(replenishShortcutCandidate: false)
+        refreshShortcutCandidate(NSWorkspace.shared.frontmostApplication)
     }
 
     func stop() {
@@ -172,8 +175,6 @@ final class CloseMonitor {
         removeMonitors()
         workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         workspaceObservers.removeAll()
-        model.onConfigurationChange = nil
-        model.onMonitoringRetry = nil
         model.setMonitoringState(.paused)
     }
 
@@ -181,10 +182,11 @@ final class CloseMonitor {
         invalidate(replenishShortcutCandidate: false)
         removeMonitors()
         tapRecovery = TapRecovery()
-        guard model.effectiveEnabled, model.accessibilityGranted else {
+        guard model.effectiveEnabled, model.system.accessibilityGranted else {
             model.setMonitoringState(model.effectiveEnabled ? .permissionNeeded : .paused)
             return
         }
+        model.setMonitoringState(.starting)
         // AppKit's reconstructed CGEvent can identify the observing app as its recipient.
         // Read the original annotated mouse event instead. A listen-only tap cannot modify input.
         eventMonitor = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .tailAppendEventTap,
@@ -194,9 +196,9 @@ final class CloseMonitor {
             MainActor.assumeIsolated {
                 if type == .tapDisabledByUserInput {
                     monitor.monitoringFailed()
-                    monitor.model.refreshPermission()
-                    if monitor.model.accessibilityGranted {
-                        monitor.model.record("macOS stopped click monitoring. Retry monitoring in Settings.")
+                    monitor.model.system.refreshPermission()
+                    if monitor.model.system.accessibilityGranted {
+                        monitor.model.system.record("macOS stopped click monitoring. Retry monitoring in Settings.")
                     }
                 } else if type == .tapDisabledByTimeout {
                     monitor.resumeAfterTimeout()
@@ -226,7 +228,7 @@ final class CloseMonitor {
         // Local interaction also cancels pending work, including secondary/auxiliary presses.
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: CloseMonitorInput.localMask) { [weak self] event in
             if event.cgEvent.map(CloseMonitorInput.isSynthetic) != true {
-                MainActor.assumeIsolated { self?.invalidate() }
+                MainActor.assumeIsolated { self?.interruptPendingClose() }
             }
             return event
         }
@@ -237,10 +239,10 @@ final class CloseMonitor {
     private func resumeAfterTimeout() {
         invalidate(replenishShortcutCandidate: false)
         clearShortcutCandidate()
-        model.refreshPermission()
-        guard model.effectiveEnabled, model.accessibilityGranted else { return }
+        model.system.refreshPermission()
+        guard model.effectiveEnabled, model.system.accessibilityGranted else { return }
         guard let tap = eventMonitor,
-              tapRecovery.shouldRetry(enabled: model.effectiveEnabled, trusted: model.accessibilityGranted) else {
+              tapRecovery.shouldRetry(enabled: model.effectiveEnabled, trusted: model.system.accessibilityGranted) else {
             monitoringFailed()
             return
         }
@@ -432,9 +434,8 @@ final class CloseMonitor {
         }
     }
 
-    private func applicationDidHide(_ notification: Notification) {
-        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-        switch attempt?.visibility.applicationDidHide(processID: app?.processIdentifier,
+    private func applicationDidHide(_ pid: pid_t?) {
+        switch attempt?.visibility.applicationDidHide(processID: pid,
                                                          at: timing.now()) {
         case .preserveMatchedRelease:
             // Native release has matched, but a positive AX hit is still mandatory. Keeping
@@ -574,7 +575,7 @@ final class CloseMonitor {
                     return
                 }
                 guard let observation else {
-                    self.model.record("Skipped quit for \(hit.application.localizedName ?? "the app"): window observation is unavailable.")
+                    self.model.system.record("Skipped quit for \(hit.application.localizedName ?? "the app"): window observation is unavailable.")
                     self.invalidate()
                     return
                 }
@@ -609,7 +610,7 @@ final class CloseMonitor {
     }
 
     private func isEligible(_ app: NSRunningApplication, allowsVerifiedHiddenClose: Bool = false, checkTrust: Bool = true) -> Bool {
-        guard model.effectiveEnabled, model.accessibilityGranted, model.monitorRunning else { return false }
+        guard model.effectiveEnabled, model.system.accessibilityGranted, model.monitorRunning else { return false }
         if let eligibility { return eligibility(app) }
         return (!checkTrust || AXIsProcessTrusted()) &&
         AppProtection.isEligible(bundleIdentifier: app.bundleIdentifier,
@@ -631,7 +632,7 @@ final class CloseMonitor {
     }
 
     private func cancelClose(_ app: NSRunningApplication, reason: CloseCancellationReason) {
-        model.record("Skipped quit for \(app.localizedName ?? "the app"): \(reason.activityExplanation).")
+        model.system.record("Skipped quit for \(app.localizedName ?? "the app"): \(reason.activityExplanation).")
         invalidate()
     }
 
@@ -652,7 +653,7 @@ final class CloseMonitor {
         invalidate() // One request per click. A rejected/canceled graceful quit is never retried.
         let name = app.localizedName ?? "Application"
         let sent = terminate(app, force)
-        model.record(sent ? (force ? "Requested force quit for \(name)." : "Asked \(name) to quit.")
+        model.system.record(sent ? (force ? "Requested force quit for \(name)." : "Asked \(name) to quit.")
                           : "\(name) did not accept the quit request.")
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import os
 @testable import MxltUtils
 
 final class InputTapPermissionWatchdogTests: XCTestCase {
@@ -39,19 +40,19 @@ final class InputTapPermissionWatchdogTests: XCTestCase {
 
     func testTimeoutRecoveryProbesOffCallbackAndRejectsStaleTrust() {
         let complete = DispatchSemaphore(value: 0)
-        var actions: [String] = []
+        let actions = OSAllocatedUnfairLock(initialState: [String]())
         let watchdog = InputTapPermissionWatchdog(readPermission: {
             XCTAssertFalse(Thread.isMainThread)
             return InputTapPermissionProbe.check(readTrust: { true }, verifyFiltering: { false })
-        }, detach: { actions.append("detach") }, onRevoked: { actions.append("notify") })
+        }, detach: { actions.withLock { $0.append("detach") } }, onRevoked: { actions.withLock { $0.append("notify") } })
         watchdog.checkBeforeRecovery { allowed in
             XCTAssertFalse(allowed)
             XCTAssertFalse(watchdog.performIfAllowed { XCTFail("No re-enable after failed probe"); return true })
-            actions.append("recovery rejected")
+            actions.withLock { $0.append("recovery rejected") }
             complete.signal()
         }
         XCTAssertEqual(complete.wait(timeout: .now() + 2), .success)
-        XCTAssertEqual(actions, ["detach", "notify", "recovery rejected"])
+        XCTAssertEqual(actions.withLock { $0 }, ["detach", "notify", "recovery rejected"])
     }
 
     func testSuccessfulRecoveryProbeCannotReviveTapStoppedDuringQuery() {

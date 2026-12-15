@@ -7,53 +7,23 @@ import CallQuitsCore
 import ServiceManagement
 import SwiftUI
 
-struct ActivityEntry: Identifiable {
-    let id = UUID()
-    let date = Date()
-    let message: String
-}
-
 enum MonitoringState: Equatable {
-    case permissionNeeded, paused, running, unavailable
+    case permissionNeeded, paused, starting, running, unavailable
 
     var message: String {
         switch self {
         case .permissionNeeded: "Accessibility access needed"
         case .paused: "Paused"
+        case .starting: "Starting…"
         case .running: "Ready for your next close"
         case .unavailable: "Couldn’t start click monitoring"
         }
     }
 }
 
-struct LoginStatusPresentation: Equatable {
-    let enabled: Bool
-    let message: String?
-
-    init(_ status: SMAppService.Status) {
-        switch status {
-        case .enabled:
-            enabled = true
-            message = nil
-        case .requiresApproval:
-            enabled = true
-            message = "Approve mxlt-utils in System Settings → General → Login Items."
-        case .notRegistered:
-            enabled = false
-            message = nil
-        case .notFound:
-            enabled = false
-            message = "macOS couldn’t find the login item. Open mxlt-utils from your Applications folder and try again."
-        @unknown default:
-            enabled = false
-            message = "Login item status is unavailable. Check System Settings → General → Login Items."
-        }
-    }
-}
-
 @MainActor
 final class QuitModel: ObservableObject {
-    static let shared = QuitModel()
+    let system: SystemModel
 
     @Published var enabled: Bool {
         didSet {
@@ -110,33 +80,18 @@ final class QuitModel: ObservableObject {
             onConfigurationChange?()
         }
     }
-    @Published private(set) var accessibilityGranted = false
     @Published private(set) var monitoringState: MonitoringState = .paused
     var monitorRunning: Bool { monitoringState == .running }
     var statusMessage: String { monitoringState.message }
-    var canRetryMonitoring: Bool { effectiveEnabled && accessibilityGranted && !monitorRunning }
-    @Published var activity: [ActivityEntry] = []
-    @Published var launchAtLogin: Bool {
-        didSet {
-            guard launchAtLogin != oldValue, !updatingLoginStatus else { return }
-            updateLaunchAtLogin()
-        }
-    }
-    @Published var loginMessage: String?
-
+    var canRetryMonitoring: Bool { effectiveEnabled && system.accessibilityGranted && monitoringState == .unavailable }
     var onConfigurationChange: (() -> Void)?
     var onMonitoringRetry: (() -> Void)?
     private let defaults: UserDefaults
-    private let readAccessibility: () -> Bool
-    private let readLoginStatus: () -> SMAppService.Status
-    private var updatingLoginStatus = false
-
     init(defaults: UserDefaults = .standard,
          readAccessibility: @escaping () -> Bool = { AXIsProcessTrusted() },
          readLoginStatus: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status }) {
         self.defaults = defaults
-        self.readAccessibility = readAccessibility
-        self.readLoginStatus = readLoginStatus
+        system = SystemModel(readAccessibility: readAccessibility, readLoginStatus: readLoginStatus)
         enabled = defaults.storedFlag("quit.enabled")
         behavior = defaults.storedFlag("quit.quitOnAnyWindow") ? .everyWindow : .lastWindow
         forceQuitEnabled = defaults.storedFlag("quit.forceQuitEnabled")
@@ -144,10 +99,6 @@ final class QuitModel: ObservableObject {
         let saved = SavedExceptions(defaults, key: "quit.excludedApplications", initial: Self.defaultExceptions)
         exclusions = saved.rows
         needsExceptionReview = saved.needsReview
-        let loginStatus = LoginStatusPresentation(readLoginStatus())
-        launchAtLogin = loginStatus.enabled
-        loginMessage = loginStatus.message
-        accessibilityGranted = readAccessibility()
     }
 
     static let defaultExceptions = [
@@ -160,35 +111,8 @@ final class QuitModel: ObservableObject {
         AppException(bundleID: "com.googlecode.iterm2", name: "iTerm")
     ]
 
-    func refreshPermission() {
-        updateAccessibility(readAccessibility())
-    }
-
-    private func updateAccessibility(_ granted: Bool) {
-        guard granted != accessibilityGranted else { return }
-        accessibilityGranted = granted
-        record(granted ? "Accessibility access granted." : "Accessibility access is unavailable.")
-        onConfigurationChange?()
-    }
-
-    @discardableResult
-    func refreshLoginStatus() -> SMAppService.Status {
-        let status = readLoginStatus()
-        let presentation = LoginStatusPresentation(status)
-        updatingLoginStatus = true
-        launchAtLogin = presentation.enabled
-        loginMessage = presentation.message
-        updatingLoginStatus = false
-        return status
-    }
-
-    func requestAccessibility() {
-        updateAccessibility(AccessibilityPermission.request())
-        if !accessibilityGranted { openAccessibilitySettings() }
-    }
-
     func retryMonitoring() {
-        refreshPermission()
+        system.refreshPermission()
         guard canRetryMonitoring else { return }
         onMonitoringRetry?()
     }
@@ -197,20 +121,11 @@ final class QuitModel: ObservableObject {
         guard monitoringState != state else { return }
         monitoringState = state
         switch state {
-        case .running: record("Click monitoring is ready.")
-        case .unavailable: record("Click monitoring is unavailable. Retry monitoring in Settings.")
-        case .paused: record("Click monitoring is paused.")
-        case .permissionNeeded: break // The permission transition already has an Activity entry.
+        case .running: system.record("Click monitoring is ready.")
+        case .unavailable: system.record("Click monitoring is unavailable. Retry monitoring in Settings.")
+        case .paused: system.record("Click monitoring is paused.")
+        case .starting, .permissionNeeded: break // The permission transition already has an Activity entry.
         }
-    }
-
-    func openAccessibilitySettings() {
-        AccessibilityPermission.openSettings()
-    }
-
-    func record(_ message: String) {
-        activity.insert(ActivityEntry(message: message), at: 0)
-        if activity.count > 80 { activity.removeLast(activity.count - 80) }
     }
 
     func isExcluded(_ bundleID: String) -> Bool {
@@ -221,18 +136,5 @@ final class QuitModel: ObservableObject {
         let chosen = AppException.choose(title: "Keep an application running",
                                          message: "Quit on Close will leave this app running.", prompt: "Add exception")
         exclusions.addApplications(chosen)
-    }
-
-    private func updateLaunchAtLogin() {
-        do {
-            try LoginItemService.setEnabled(launchAtLogin)
-            if refreshLoginStatus() == .requiresApproval {
-                LoginItemService.openSettings()
-            }
-        } catch {
-            refreshLoginStatus()
-            loginMessage = "Couldn't update login items. Open mxlt-utils from your Applications folder and try again."
-            record("Login item settings could not be updated.")
-        }
     }
 }

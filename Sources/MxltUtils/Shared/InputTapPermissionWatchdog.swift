@@ -48,7 +48,7 @@ final class InputTapPermissionWatchdog: @unchecked Sendable {
 
     /// Timeout recovery needs fresh capability evidence, without doing permission
     /// IPC inside an input callback. Use the same serial queue as periodic checks.
-    func checkBeforeRecovery(_ completion: @escaping (Bool) -> Void) {
+    func checkBeforeRecovery(_ completion: @escaping @Sendable (Bool) -> Void) {
         queue.async { [self] in
             checkPermission()
             completion(allowsInput)

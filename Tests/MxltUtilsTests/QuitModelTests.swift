@@ -22,8 +22,8 @@ final class QuitModelTests: XCTestCase {
     func testLoginRefreshReplacesApprovalAndErrorMessagesForEveryStatus() async {
         var status: SMAppService.Status = .requiresApproval
         let model = makeModel(readLoginStatus: { status })
-        XCTAssertTrue(model.launchAtLogin, "approval keeps the requested login setting enabled")
-        XCTAssertNotNil(model.loginMessage, "approval instructions at initialization")
+        XCTAssertTrue(model.system.launchAtLogin, "approval keeps the requested login setting enabled")
+        XCTAssertNotNil(model.system.loginMessage, "approval instructions at initialization")
 
         let cases: [(name: String, status: SMAppService.Status, enabled: Bool, message: String?)] = [
             ("enabled", .enabled, true, nil),
@@ -33,14 +33,14 @@ final class QuitModelTests: XCTestCase {
             ("requires approval", .requiresApproval, true, "Approve")
         ]
         for item in cases {
-            model.loginMessage = "stale approval or operation error"
+            model.system.loginMessage = "stale approval or operation error"
             status = item.status
-            model.refreshLoginStatus()
-            XCTAssertEqual(model.launchAtLogin, item.enabled, "status=\(item.name)")
+            model.system.refreshLoginStatus()
+            XCTAssertEqual(model.system.launchAtLogin, item.enabled, "status=\(item.name)")
             if let message = item.message {
-                XCTAssertTrue(model.loginMessage?.contains(message) == true, "status=\(item.name)")
+                XCTAssertTrue(model.system.loginMessage?.contains(message) == true, "status=\(item.name)")
             } else {
-                XCTAssertNil(model.loginMessage, "status=\(item.name) must clear stale messages")
+                XCTAssertNil(model.system.loginMessage, "status=\(item.name) must clear stale messages")
             }
         }
     }
@@ -54,18 +54,18 @@ final class QuitModelTests: XCTestCase {
             loginReads += 1
             return .notRegistered
         })
-        model.onConfigurationChange = { configurationChanges += 1 }
-        for _ in 0..<3 { model.refreshPermission() }
-        XCTAssertTrue(model.activity.isEmpty, "unchanged denied permission")
+        model.system.onPermissionChange = { configurationChanges += 1 }
+        for _ in 0..<3 { model.system.refreshPermission() }
+        XCTAssertTrue(model.system.activity.isEmpty, "unchanged denied permission")
         granted = true
-        for _ in 0..<3 { model.refreshPermission() }
-        XCTAssertTrue(model.accessibilityGranted)
+        for _ in 0..<3 { model.system.refreshPermission() }
+        XCTAssertTrue(model.system.accessibilityGranted)
         granted = false
-        for _ in 0..<3 { model.refreshPermission() }
-        XCTAssertFalse(model.accessibilityGranted)
+        for _ in 0..<3 { model.system.refreshPermission() }
+        XCTAssertFalse(model.system.accessibilityGranted)
         XCTAssertTrue(model.enabled, "Revoking access retains the user's enabled preference")
         XCTAssertEqual(configurationChanges, 2, "one reconfiguration per trust transition")
-        XCTAssertEqual(model.activity.map(\.message), [
+        XCTAssertEqual(model.system.activity.map(\.message), [
             "Accessibility access is unavailable.", "Accessibility access granted."
         ])
         XCTAssertEqual(loginReads, 1, "only initialization queries ServiceManagement")
@@ -78,9 +78,9 @@ final class QuitModelTests: XCTestCase {
         model.onMonitoringRetry = { retries += 1 }
         model.setMonitoringState(.unavailable)
         model.setMonitoringState(.unavailable)
-        XCTAssertEqual(model.activity.count, 1, "repeated failure is not another transition")
+        XCTAssertEqual(model.system.activity.count, 1, "repeated failure is not another transition")
         XCTAssertTrue(model.canRetryMonitoring)
-        model.refreshPermission()
+        model.system.refreshPermission()
         XCTAssertEqual(retries, 0, "unchanged trust must not automatically retry")
         model.retryMonitoring()
         XCTAssertEqual(retries, 1, "explicit retry")
@@ -102,7 +102,7 @@ final class QuitModelTests: XCTestCase {
         var retries = 0
         var configurationChanges = 0
         model.onMonitoringRetry = { retries += 1 }
-        model.onConfigurationChange = { configurationChanges += 1 }
+        model.system.onPermissionChange = { configurationChanges += 1 }
         model.setMonitoringState(.unavailable)
         granted = false
         model.retryMonitoring()
@@ -114,11 +114,11 @@ final class QuitModelTests: XCTestCase {
     @MainActor
     func testActivityRemainsBoundedAndSessionOnly() async {
         let model = makeModel()
-        for index in 0..<90 { model.record("Verified attempt \(index)") }
-        XCTAssertEqual(model.activity.count, 80)
-        XCTAssertEqual(model.activity.first?.message, "Verified attempt 89")
-        XCTAssertEqual(model.activity.last?.message, "Verified attempt 10")
-        XCTAssertTrue(makeModel().activity.isEmpty, "a new session starts empty")
+        for index in 0..<90 { model.system.record("Verified attempt \(index)") }
+        XCTAssertEqual(model.system.activity.count, 80)
+        XCTAssertEqual(model.system.activity.first?.message, "Verified attempt 89")
+        XCTAssertEqual(model.system.activity.last?.message, "Verified attempt 10")
+        XCTAssertTrue(makeModel().system.activity.isEmpty, "a new session starts empty")
     }
 
     @MainActor

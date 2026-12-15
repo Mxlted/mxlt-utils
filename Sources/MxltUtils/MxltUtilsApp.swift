@@ -30,8 +30,8 @@ struct MxltUtilsApp: App {
             }
             Divider()
             Toggle("Pause all features", isOn: $model.paused)
-            if !model.quit.accessibilityGranted && (model.quit.enabled || model.scroll.enabled) {
-                Button("Allow Accessibility…") { model.quit.requestAccessibility() }
+            if !model.system.accessibilityGranted && (model.quit.enabled || model.scroll.enabled) {
+                Button("Allow Accessibility…") { model.system.requestAccessibility() }
             }
             Button("Settings…") { delegate.showSettings() }.keyboardShortcut(",")
             Divider()

@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import MxltCore
 import XCTest
 @testable import MxltUtils
@@ -6,6 +7,12 @@ import XCTest
 @MainActor
 private final class TestScrollService: MiddleScrollService {
     var canStart = false
+    var filterDenied = false
+    var tapPresent = false
+    var contexts = 0
+    override var hasTap: Bool { tapPresent }
+    override var inputAccessUnavailable: Bool { filterDenied }
+    override func cancel() { contexts += 1 }
     private(set) var starts = 0
     private(set) var stops = 0
     private(set) var immediateStops = 0
@@ -21,36 +28,69 @@ private final class TestScrollService: MiddleScrollService {
 
     override func updateExclusions(_ exclusions: Set<String>) { currentExclusions = exclusions }
     override func stop() { stops += 1 }
-    override func stopImmediately() { immediateStops += 1 }
+    override func stopImmediately() { immediateStops += 1; tapPresent = false }
+}
+
+@MainActor
+private final class TestQuitService: QuitMonitoring {
+    weak var model: QuitModel?
+    var starts = 0, stops = 0, retries = 0, invalidations = 0, aux = 0, begins = 0
+    var startState: MonitoringState = .running
+    func start() { starts += 1; model?.setMonitoringState(startState) }
+    func stop() { stops += 1; model?.setMonitoringState(.paused) }
+    func retry() { retries += 1; model?.setMonitoringState(startState) }
+    func invalidateContext() { invalidations += 1 }
+    func cancelForAuxiliaryInput() { aux += 1 }
+    func beginInterceptedMiddleClick(_ event: CGEvent, pin: MiddleScrollWindowSnapshot?) -> UInt64? {
+        begins += 1
+        return 1
+    }
+    func finishInterceptedMiddleClick(_ token: UInt64, release: CGEvent?) {}
+    func moveInterceptedMiddleClick(_ token: UInt64, to point: CGPoint) {}
 }
 
 final class UtilityModelTests: XCTestCase {
     @MainActor
-    private func makeModel(_ service: TestScrollService, trusted: @escaping () -> Bool = { true }) -> UtilityModel {
+    private func makeModel(_ service: TestScrollService, monitor: TestQuitService? = nil, trusted: @escaping () -> Bool = { true }) -> UtilityModel {
         let suite = "MxltUtilsCoordinatorTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
         let quit = QuitModel(defaults: defaults, readAccessibility: trusted, readLoginStatus: { .notRegistered })
-        return UtilityModel(defaults: defaults, quit: quit, scrollService: service)
+        let monitor = monitor ?? TestQuitService()
+        monitor.model = quit
+        return UtilityModel(defaults: defaults, quit: quit, scrollService: service, quitMonitor: monitor)
+    }
+
+    @MainActor
+    func testRepeatedUntrustedIdleRefreshDoesNotTearDown() async {
+        let service = TestScrollService()
+        let model = makeModel(service, trusted: { false })
+        model.start()
+        for _ in 0..<10 { model.refresh() }
+        XCTAssertEqual(service.immediateStops, 0)
+        model.stop()
     }
 
     @MainActor
     func testReenablingFailedScrollingMakesOneFreshStartAttempt() async {
         let service = TestScrollService()
-        let model = makeModel(service)
+        let monitor = TestQuitService()
+        monitor.startState = .starting
+        let model = makeModel(service, monitor: monitor)
         model.start()
         defer { model.stop() }
         model.scroll.enabled = true
-        XCTAssertEqual(model.status, "Some features need attention")
+        XCTAssertEqual(model.status, "Middle scrolling stopped")
         XCTAssertEqual(service.starts, 1)
         model.refresh()
         XCTAssertEqual(service.starts, 1)
 
         model.scroll.enabled = false
         XCTAssertEqual(model.scroll.status, "Off")
-        // Read the menu summary with only Quit on Close selected. Its native tap
-        // is installed on the next run-loop turn and is unnecessary in this fixture.
         model.quit.enabled = true
+        XCTAssertEqual(monitor.starts, 1)
+        XCTAssertEqual(model.status, "Starting…")
+        monitor.model?.setMonitoringState(.running)
         XCTAssertEqual(model.status, "Ready")
         model.quit.enabled = false
 
@@ -89,7 +129,7 @@ final class UtilityModelTests: XCTestCase {
         model.scroll.enabled = true
         service.onFailure?()
         model.refresh()
-        XCTAssertEqual(model.status, "Some features need attention")
+        XCTAssertEqual(model.status, "Middle scrolling stopped")
         XCTAssertEqual(service.starts, 1)
         model.scroll.enabled = false
         service.onFailure?()
@@ -181,7 +221,7 @@ final class UtilityModelTests: XCTestCase {
 
         center.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         XCTAssertFalse(model.sessionSuspended)
-        XCTAssertFalse(model.quit.accessibilityGranted)
+        XCTAssertFalse(model.system.accessibilityGranted)
         XCTAssertEqual(model.scroll.status, "Accessibility access needed")
         XCTAssertEqual(service.starts, 1)
     }
@@ -221,5 +261,157 @@ final class UtilityModelTests: XCTestCase {
         XCTAssertEqual(service.starts, 1)
         XCTAssertEqual(service.stops, 0)
         XCTAssertEqual(service.immediateStops, 0)
+    }
+    @MainActor
+    func testLifecycleIsIdempotentAcrossOverlappingReasonsAndShutdown() async {
+        let monitor = TestQuitService()
+        let service = TestScrollService()
+        service.canStart = true
+        var trustChecks = 0
+        let model = makeModel(service, monitor: monitor) { trustChecks += 1; return true }
+        model.start()
+        model.start()
+        XCTAssertFalse(model.isPolling)
+        XCTAssertEqual(model.observerCount, 8)
+        model.quit.enabled = true
+        model.scroll.enabled = true
+        XCTAssertEqual([monitor.starts, service.starts], [1, 1])
+        XCTAssertTrue(model.isPolling)
+        model.setSuspended(.systemSleep, true)
+        model.setSuspended(.displaySleep, true)
+        model.setSuspended(.inactiveSession, true)
+        model.setSuspended(.systemSleep, false)
+        model.setSuspended(.displaySleep, false)
+        XCTAssertFalse(model.isPolling)
+        XCTAssertEqual(model.status, "Session inactive")
+        model.paused = true
+        let reads = trustChecks
+        model.setSuspended(.inactiveSession, false)
+        XCTAssertEqual(trustChecks, reads)
+        XCTAssertEqual([monitor.stops, service.stops], [1, 1])
+        XCTAssertEqual([monitor.starts, service.starts], [1, 1])
+        model.paused = false
+        XCTAssertEqual(trustChecks, reads + 1)
+        XCTAssertEqual([monitor.starts, service.starts], [2, 2])
+        model.quit.behavior = .everyWindow
+        model.quit.forceQuitEnabled = true
+        model.quit.additionalCloseMethods = false
+        XCTAssertEqual(monitor.invalidations, 3)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        XCTAssertEqual(monitor.invalidations, 5)
+        XCTAssertEqual(service.contexts, 2)
+        XCTAssertEqual([monitor.starts, service.starts], [2, 2])
+        let recovery = service.onRecovery
+        recovery?(true)
+        XCTAssertEqual(model.status, "Starting…")
+        model.stop()
+        model.stop()
+        recovery?(false)
+        XCTAssertFalse(model.isPolling)
+        XCTAssertEqual(model.observerCount, 0)
+        XCTAssertEqual([monitor.stops, service.immediateStops], [2, 1])
+        XCTAssertFalse(model.quit.monitorRunning)
+        XCTAssertEqual(model.scroll.status, "Off")
+    }
+
+    @MainActor
+    func testHealthyMonitorSurvivesFilteringDenialAndScopedRetries() async {
+        let monitor = TestQuitService()
+        let service = TestScrollService()
+        service.filterDenied = true
+        let model = makeModel(service, monitor: monitor)
+        model.start()
+        defer { model.stop() }
+        model.quit.enabled = true
+        model.scroll.enabled = true
+        XCTAssertEqual(model.status, "Middle scrolling needs input access")
+        XCTAssertTrue(model.inputAccessNeedsRetry)
+        XCTAssertTrue(model.canRetry)
+        let staleFailure = service.onFailure
+        model.refresh()
+        XCTAssertEqual(service.starts, 1)
+        service.filterDenied = false
+        service.canStart = true
+        model.retry()
+        staleFailure?()
+        XCTAssertEqual(model.status, "Ready")
+        XCTAssertEqual([monitor.retries, monitor.starts, service.starts], [0, 1, 2])
+        model.quit.setMonitoringState(.unavailable)
+        XCTAssertEqual(model.status, "Quit on Close stopped")
+        model.retry()
+        model.retry()
+        XCTAssertEqual([monitor.retries, service.starts, service.stops], [1, 2, 0])
+        XCTAssertFalse(model.canRetry)
+    }
+
+    @MainActor
+    func testDisabledDrainDetachesOnceWhenTrustIsLost() async {
+        var trust = true
+        let service = TestScrollService()
+        service.canStart = true
+        let model = makeModel(service) { trust }
+        model.start()
+        defer { model.stop() }
+        model.scroll.enabled = true
+        service.tapPresent = true
+        model.scroll.enabled = false
+        XCTAssertFalse(model.isPolling)
+        XCTAssertEqual(service.stops, 1)
+        trust = false
+        model.refresh()
+        model.refresh()
+        XCTAssertEqual(service.immediateStops, 1)
+    }
+
+    @MainActor
+    func testBridgeChecksActualMonitoringButAlwaysCancelsAnActiveQuitAttempt() async throws {
+        let monitor = TestQuitService()
+        let service = TestScrollService()
+        let model = makeModel(service, monitor: monitor)
+        model.start()
+        defer { model.stop() }
+        let event = try XCTUnwrap(CGEvent(source: nil))
+        let snapshot = try XCTUnwrap(MiddleScrollWindowSnapshot(window: [
+            kCGWindowNumber as String: 10, kCGWindowOwnerPID as String: 42,
+            kCGWindowLayer as String: 0, kCGWindowAlpha as String: 1,
+            kCGWindowBounds as String: CGRect(x: 0, y: 0, width: 200, height: 200).dictionaryRepresentation
+        ], processID: 42, windowID: 10, anchor: ScrollPoint(x: 1, y: 1)))
+        service.onAuxiliaryPress?()
+        XCTAssertNil(service.onMiddleClickBegan?(event, snapshot))
+        model.quit.enabled = true
+        model.quit.additionalCloseMethods = false
+        service.onAuxiliaryPress?()
+        XCTAssertNil(service.onMiddleClickBegan?(event, snapshot))
+        model.quit.additionalCloseMethods = true
+        service.onAuxiliaryPress?()
+        XCTAssertEqual(service.onMiddleClickBegan?(event, snapshot), 1)
+        XCTAssertEqual([monitor.aux, monitor.begins], [2, 1])
+    }
+
+    @MainActor
+    func testLoginWritesOnlyOnExplicitChangesAndRestoresDeniedChoice() async {
+        var status = SMAppService.Status.notRegistered
+        var writes: [Bool] = []
+        var settings = 0
+        let system = SystemModel(readAccessibility: { false }, readLoginStatus: { status },
+            writeLogin: { enabled in
+                writes.append(enabled)
+                if writes.count == 3 { throw CocoaError(.fileWriteNoPermission) }
+                status = enabled ? .requiresApproval : .notRegistered
+            }, openLogin: { settings += 1 })
+        system.refreshLoginStatus()
+        XCTAssertTrue(writes.isEmpty)
+        system.launchAtLogin = true
+        XCTAssertEqual(settings, 1)
+        XCTAssertTrue(system.loginMessage?.contains("Approve") == true)
+        status = .enabled
+        system.refreshLoginStatus()
+        system.launchAtLogin = false
+        system.launchAtLogin = true
+        XCTAssertFalse(system.launchAtLogin)
+        XCTAssertNotNil(system.loginMessage)
+        XCTAssertEqual(writes, [true, false, true])
+        XCTAssertEqual(settings, 1)
     }
 }

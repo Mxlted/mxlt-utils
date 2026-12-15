@@ -1,191 +1,145 @@
 import AppKit
-import ApplicationServices
 import Combine
 import MxltCore
 import SwiftUI
 
-@MainActor
-final class ScrollModel: ObservableObject {
-    private let defaults: UserDefaults
-    var onEnabledChange: (() -> Void)?
-    var onExclusionsChange: (() -> Void)?
-    @Published var enabled: Bool {
-        didSet {
-            guard enabled != oldValue else { return }
-            defaults.set(enabled, forKey: "scroll.enabled")
-            onEnabledChange?()
-        }
-    }
-    @Published var sensitivity: Double {
-        didSet {
-            let value = ScrollSettings(sensitivity: sensitivity).sensitivity
-            if sensitivity != value { sensitivity = value }
-            defaults.set(value, forKey: "scroll.sensitivity")
-        }
-    }
-    @Published var deadZone: Double {
-        didSet {
-            let value = ScrollSettings(deadZone: deadZone).deadZone
-            if deadZone != value { deadZone = value }
-            defaults.set(value, forKey: "scroll.deadZone")
-        }
-    }
-    @Published var reversed: Bool { didSet { defaults.set(reversed, forKey: "scroll.reversed") } }
-    @Published var smooth: Bool { didSet { defaults.set(smooth, forKey: "scroll.smooth") } }
-    @Published private(set) var needsExceptionReview: Bool
-
-    func confirmExceptions() {
-        guard needsExceptionReview,
-              SavedExceptions.recover(exclusions, defaults: defaults, key: "scroll.exclusions") else { return }
-        needsExceptionReview = false
-        onEnabledChange?()
-    }
-
-    @Published var exclusions: [AppException] {
-        didSet {
-            guard !needsExceptionReview, exclusions != oldValue else { return }
-            if let data = try? JSONEncoder().encode(exclusions) { defaults.set(data, forKey: "scroll.exclusions") }
-            onExclusionsChange?()
-        }
-    }
-    var excludedBundleIDs: Set<String> { Set(exclusions.map { $0.bundleID.lowercased() }) }
-    @Published var status = "Off"
-    var settings: ScrollSettings {
-        ScrollSettings(sensitivity: sensitivity, deadZone: deadZone, reversed: reversed,
-                       smooth: smooth)
-    }
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        defaults.register(defaults: ["scroll.sensitivity": 1.0, "scroll.deadZone": 8.0,
-                                     "scroll.smooth": true])
-        enabled = defaults.storedFlag("scroll.enabled")
-        let savedSettings = ScrollSettings(sensitivity: defaults.double(forKey: "scroll.sensitivity"),
-                                           deadZone: defaults.double(forKey: "scroll.deadZone"),
-                                           reversed: defaults.storedFlag("scroll.reversed"))
-        sensitivity = savedSettings.sensitivity
-        deadZone = savedSettings.deadZone
-        reversed = savedSettings.reversed
-        smooth = defaults.storedFlag("scroll.smooth")
-        if defaults.double(forKey: "scroll.sensitivity") != savedSettings.sensitivity {
-            defaults.set(savedSettings.sensitivity, forKey: "scroll.sensitivity")
-        }
-        if defaults.double(forKey: "scroll.deadZone") != savedSettings.deadZone {
-            defaults.set(savedSettings.deadZone, forKey: "scroll.deadZone")
-        }
-        let saved = SavedExceptions(defaults, key: "scroll.exclusions", initial: [
-            AppException(bundleID: "org.blenderfoundation.blender", name: "Blender")
-        ])
-        exclusions = saved.rows
-        needsExceptionReview = saved.needsReview
-    }
-
-    func addException() {
-        let chosen = AppException.choose(title: "Keep middle-drag unchanged",
-                                         message: "Middle scrolling will leave these apps alone.")
-        exclusions.addApplications(chosen)
-    }
-}
-
+/// Owns desired feature state and shared session transitions. Native services
+/// own their taps and drain state. Publishing UI changes never starts a service.
 @MainActor
 final class UtilityModel: ObservableObject {
     static let shared = UtilityModel()
     let quit: QuitModel
     let scroll: ScrollModel
+    let system: SystemModel
     @Published private(set) var menuApplication: MenuApplication?
     private let defaults: UserDefaults
+    private let quitMonitor: QuitMonitoring
+    private let scrollService: MiddleScrollService
+    private var quitStarted = false
+    private var started = false
+    private var applyingSuspension = false
+    private enum ScrollMonitoring { case stopped, starting, running, failed }
+    @Published private var scrollMonitoring = ScrollMonitoring.stopped
+    @Published private var suspension = SessionSuspension()
+    private var permissionTimer: Timer?
+    private var subscriptions: Set<AnyCancellable> = []
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var displayObserver: NSObjectProtocol?
+    var sessionSuspended: Bool { suspension.isSuspended }
+    var isPolling: Bool { permissionTimer != nil }
+    var observerCount: Int { workspaceObservers.count + (displayObserver == nil ? 0 : 1) }
+
     @Published var paused: Bool {
         didSet {
             guard paused != oldValue else { return }
             defaults.set(paused, forKey: "paused")
-            if started, !paused, !sessionSuspended, quit.enabled || scroll.enabled {
-                quit.refreshPermission()
-            }
-            reconcile()
+            applySession()
         }
     }
-    @Published private var suspension = SessionSuspension()
-    var sessionSuspended: Bool { suspension.isSuspended }
-    private lazy var quitMonitor = CloseMonitor(model: quit)
-    private let scrollService: MiddleScrollService
-    private var quitStarted = false
-    private enum ScrollMonitoring { case stopped, running, failed }
-    private var scrollMonitoring = ScrollMonitoring.stopped
-    private var permissionTimer: Timer?
-    private var subscriptions: Set<AnyCancellable> = []
-    private var workspaceObservers: [NSObjectProtocol] = []
-    private var updateQueued = false
-    private var started = false
 
-    init(defaults: UserDefaults = .standard, quit: QuitModel? = nil, scrollService: MiddleScrollService? = nil) {
+    init(defaults: UserDefaults = .standard, quit: QuitModel? = nil,
+         scrollService: MiddleScrollService? = nil, quitMonitor: QuitMonitoring? = nil) {
+        let preferences = quit ?? QuitModel(defaults: defaults)
         self.defaults = defaults
-        self.quit = quit ?? QuitModel(defaults: defaults)
+        self.quit = preferences
+        self.system = preferences.system
         self.scroll = ScrollModel(defaults: defaults)
         self.scrollService = scrollService ?? MiddleScrollService()
-        self.paused = defaults.bool(forKey: "paused")
+        self.quitMonitor = quitMonitor ?? CloseMonitor(model: preferences)
+        self.paused = defaults.storedFlag("paused")
     }
 
-    var inputAccessNeedsRetry: Bool { scroll.enabled && scrollMonitoring == .failed && scrollService.inputAccessUnavailable }
-    private var scrollFailureStatus: String {
-        inputAccessNeedsRetry ? "Input access unavailable — retry" : "Monitoring unavailable — retry"
+    private var suspended: Bool { paused || sessionSuspended }
+    private var wantsQuit: Bool { quit.enabled && !quit.needsExceptionReview }
+    private var wantsScroll: Bool { scroll.enabled && !scroll.needsExceptionReview }
+    var accessNeeded: Bool { !suspended && (wantsQuit || wantsScroll) && !system.accessibilityGranted }
+    var inputAccessNeedsRetry: Bool {
+        wantsScroll && scrollMonitoring == .failed && scrollService.inputAccessUnavailable
     }
-
+    var canRetry: Bool {
+        !suspended && system.accessibilityGranted && (quit.canRetryMonitoring || scrollMonitoring == .failed)
+    }
+    var quitStatus: String {
+        if !quit.enabled { return "Off" }
+        if paused { return "Paused" }
+        if sessionSuspended { return "Session inactive" }
+        if quit.needsExceptionReview { return "Review exceptions" }
+        return quit.statusMessage
+    }
     var status: String {
         if paused { return "Paused" }
         if sessionSuspended { return "Session inactive" }
         if !quit.enabled && !scroll.enabled { return "Choose a feature to begin" }
         if quit.enabled && quit.needsExceptionReview { return "Review Quit on Close exceptions" }
         if scroll.enabled && scroll.needsExceptionReview { return "Review middle scrolling exceptions" }
-        if !quit.accessibilityGranted { return "Accessibility access needed" }
-        if (quit.enabled && quit.monitoringState == .unavailable) || (scroll.enabled && scrollMonitoring == .failed) {
-            return "Some features need attention"
+        if accessNeeded { return "Accessibility access needed" }
+        if inputAccessNeedsRetry { return "Middle scrolling needs input access" }
+        if quit.canRetryMonitoring && scrollMonitoring == .failed { return "Both monitors stopped" }
+        if quit.canRetryMonitoring { return "Quit on Close stopped" }
+        if scrollMonitoring == .failed { return "Middle scrolling stopped" }
+        if !started || (wantsQuit && !quit.monitorRunning) || (wantsScroll && scrollMonitoring != .running) {
+            return "Starting…"
         }
         return "Ready"
     }
 
     func start() {
-        guard !started else { return }; started = true
+        guard !started else { return }
+        started = true
         NSWorkspace.shared.publisher(for: \.frontmostApplication, options: [.initial, .new])
             .receive(on: DispatchQueue.main)
             .map { MenuApplication($0) }
             .removeDuplicates()
             .sink { [weak self] in self?.menuApplication = $0 }
             .store(in: &subscriptions)
-        quit.objectWillChange.sink { [weak self] _ in self?.queueUpdate() }.store(in: &subscriptions)
-        scroll.objectWillChange.sink { [weak self] _ in self?.queueUpdate() }.store(in: &subscriptions)
-        // Observe both edges even when SwiftUI coalesces an off/on pair into one update.
+        for changes in [quit.objectWillChange, scroll.objectWillChange, system.objectWillChange] {
+            changes.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
+        }
+        system.onPermissionChange = { [weak self] in self?.reconcile() }
+        quit.onConfigurationChange = { [weak self] in
+            guard let self, !self.applyingSuspension else { return }
+            if self.quitStarted && self.wantsQuit {
+                self.quitMonitor.invalidateContext()
+            } else if self.wantsQuit && !self.suspended {
+                self.system.refreshPermission()
+            }
+            self.reconcile()
+        }
+        quit.onMonitoringRetry = { [weak self] in
+            guard let self, self.quitStarted else { return }
+            self.quit.setMonitoringState(.starting)
+            self.quitMonitor.retry()
+        }
         scroll.onEnabledChange = { [weak self] in
             guard let self else { return }
-            if self.scrollMonitoring == .failed { self.scrollMonitoring = .stopped }
-            if self.scroll.enabled { self.quit.refreshPermission() }
+            if self.wantsScroll && !self.suspended { self.system.refreshPermission() }
             self.reconcile()
         }
         scroll.onExclusionsChange = { [weak self] in
-            guard let self, self.scrollMonitoring == .running else { return }
+            guard let self, self.scrollMonitoring == .running || self.scrollMonitoring == .starting else { return }
             self.scrollService.updateExclusions(self.scroll.excludedBundleIDs)
         }
-        scrollService.onAuxiliaryPress = { [weak self] in self?.quitMonitor.cancelForAuxiliaryInput() }
-        scrollService.onMiddleClickBegan = { [weak self] in self?.quitMonitor.beginInterceptedMiddleClick($0, pin: $1) }
+        scrollService.onAuxiliaryPress = { [weak self] in
+            guard let self, self.quit.monitorRunning else { return }
+            self.quitMonitor.cancelForAuxiliaryInput()
+        }
+        scrollService.onMiddleClickBegan = { [weak self] event, pin in
+            guard let self, self.quit.monitorRunning, self.quit.additionalCloseMethods else { return nil }
+            return self.quitMonitor.beginInterceptedMiddleClick(event, pin: pin)
+        }
         scrollService.onMiddleClickFinished = { [weak self] token, release in
             self?.quitMonitor.finishInterceptedMiddleClick(token, release: release)
         }
         scrollService.onMiddleClickMoved = { [weak self] token, point in
             self?.quitMonitor.moveInterceptedMiddleClick(token, to: point)
         }
-        scrollService.onFailure = { [weak self] in
-            guard let self else { return }
-            self.quit.refreshPermission()
-            self.scrollMonitoring = .stopped
-            guard self.scroll.enabled, !self.paused, !self.sessionSuspended else { self.reconcile(); return }
-            guard self.quit.accessibilityGranted else { self.reconcile(); return }
-            self.scrollMonitoring = .failed
-            self.setScrollStatus(self.scrollFailureStatus)
-            if self.inputAccessNeedsRetry {
-                self.quit.record("Middle scrolling stopped because input access is unavailable. Restore Accessibility access, then retry monitoring.")
-            } else { self.quit.record("Middle scrolling stopped. Retry monitoring in Settings.") }
-        }
+        observeSession()
+        refresh()
+    }
+
+    private func observeSession() {
         let center = NSWorkspace.shared.notificationCenter
-        let suspensionNotifications: [(Notification.Name, SessionSuspension.Reason, Bool)] = [
+        let notifications: [(Notification.Name, SessionSuspension.Reason, Bool)] = [
             (NSWorkspace.willSleepNotification, .systemSleep, true),
             (NSWorkspace.didWakeNotification, .systemSleep, false),
             (NSWorkspace.screensDidSleepNotification, .displaySleep, true),
@@ -193,93 +147,166 @@ final class UtilityModel: ObservableObject {
             (NSWorkspace.sessionDidResignActiveNotification, .inactiveSession, true),
             (NSWorkspace.sessionDidBecomeActiveNotification, .inactiveSession, false)
         ]
-        for (name, reason, suspended) in suspensionNotifications {
+        for (name, reason, value) in notifications {
             workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.suspension.set(reason, suspended: suspended)
-                    if suspended { self.reconcile() } else { self.refresh() }
-                }
+                MainActor.assumeIsolated { self?.setSuspended(reason, value) }
             })
         }
-        workspaceObservers.append(center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.scrollService.cancel() }
+        workspaceObservers.append(center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,
+                                                      object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.contextChanged() }
         })
-        refresh()
+        displayObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                                 object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.contextChanged() }
+        }
     }
 
-    private func queueUpdate() {
-        guard !updateQueued else { return }; updateQueued = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }; self.updateQueued = false
-            self.objectWillChange.send(); self.reconcile()
-        }
+    private func contextChanged() {
+        if quitStarted { quitMonitor.invalidateContext() }
+        if scrollMonitoring == .running || scrollMonitoring == .starting { scrollService.cancel() }
+    }
+
+    func setSuspended(_ reason: SessionSuspension.Reason, _ value: Bool) {
+        let previous = suspended
+        suspension.set(reason, suspended: value)
+        if suspended != previous { applySession() }
+    }
+
+    private func applySession() {
+        guard started else { return }
+        if !suspended && (wantsQuit || wantsScroll) { system.refreshPermission() }
+        reconcile()
     }
 
     func refresh() {
-        quit.refreshPermission(); quit.refreshLoginStatus(); reconcile()
+        system.refreshPermission()
+        system.refreshLoginStatus()
+        reconcile()
     }
 
     func retry() {
-        if scrollMonitoring == .failed { scrollMonitoring = .stopped }
-        quit.retryMonitoring()
+        guard started, canRetry else { return }
+        let retryScroll = scrollMonitoring == .failed
+        quit.retryMonitoring() // One fresh shared trust read, even for a scroll-only retry.
+        if retryScroll && scrollMonitoring == .failed { scrollMonitoring = .stopped }
         reconcile()
+    }
+
+    private func pollIfNeeded(_ needed: Bool) {
+        guard needed != isPolling else { return }
+        if !needed {
+            permissionTimer?.invalidate()
+            permissionTimer = nil
+            return
+        }
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.system.refreshPermission() }
+        }
+        timer.tolerance = 0.05
+        permissionTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func reconcile() {
         guard started else { return }
-        let suspended = paused || sessionSuspended
-        let shouldPoll = !suspended && (quit.enabled || scroll.enabled)
-        if shouldPoll && permissionTimer == nil {
-            let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.quit.refreshPermission(); self?.reconcile() }
-            }
-            timer.tolerance = 0.05
-            permissionTimer = timer
-            RunLoop.main.add(timer, forMode: .common)
-        } else if !shouldPoll {
-            permissionTimer?.invalidate(); permissionTimer = nil
+        pollIfNeeded(!suspended && (wantsQuit || wantsScroll))
+        if quit.suspended != suspended {
+            applyingSuspension = true
+            quit.suspended = suspended
+            applyingSuspension = false
         }
-        if quit.suspended != suspended { quit.suspended = suspended }
-        let runQuit = quit.effectiveEnabled && quit.accessibilityGranted
-        if runQuit && !quitStarted { quitStarted = true; quitMonitor.start() }
-        if !runQuit && quitStarted { quitMonitor.stop(); quitStarted = false }
-        if !runQuit {
-            quit.setMonitoringState(quit.effectiveEnabled && !quit.accessibilityGranted ? .permissionNeeded : .paused)
+        let runQuit = quit.effectiveEnabled && system.accessibilityGranted
+        if runQuit && !quitStarted {
+            quitStarted = true
+            quit.setMonitoringState(.starting)
+            quitMonitor.start()
+        } else if !runQuit {
+            if quitStarted { quitStarted = false; quitMonitor.stop() }
+            quit.setMonitoringState(quit.effectiveEnabled && !system.accessibilityGranted ? .permissionNeeded : .paused)
         }
-        reconcileScrolling(suspended: suspended)
+        reconcileScrolling()
     }
 
-    private func reconcileScrolling(suspended: Bool) {
-        guard scroll.enabled, !scroll.needsExceptionReview, !suspended, quit.accessibilityGranted else {
-            if !quit.accessibilityGranted {
-                // A stopped service may still be draining an intercepted release.
-                scrollService.stopImmediately()
-                scrollMonitoring = .stopped
-            } else if scrollMonitoring == .running {
-                scrollService.stop()
+    private var scrollSession: UInt64 = 0
+    private func reconcileScrolling() {
+        guard wantsScroll, !suspended, system.accessibilityGranted else {
+            let active = scrollMonitoring == .running || scrollMonitoring == .starting
+            if scrollMonitoring != .stopped {
+                scrollSession &+= 1
                 scrollMonitoring = .stopped
             }
-            setScrollStatus(!scroll.enabled ? "Off" : scroll.needsExceptionReview ? "Review exceptions" : suspended ? "Paused" : "Accessibility access needed")
+            if !system.accessibilityGranted && (active || scrollService.hasTap) {
+                scrollService.stopImmediately()
+            } else if active { scrollService.stop() }
+            if !scroll.enabled { setScrollStatus("Off") }
+            else if paused { setScrollStatus("Paused") }
+            else if sessionSuspended { setScrollStatus("Session inactive") }
+            else if scroll.needsExceptionReview { setScrollStatus("Review exceptions") }
+            else { setScrollStatus("Accessibility access needed") }
             return
         }
-        if scrollMonitoring == .stopped {
-            let running = scrollService.start(readSettings: { [scroll] in scroll.settings }, exclusions: scroll.excludedBundleIDs)
-            scrollMonitoring = running ? .running : .failed
+        guard scrollMonitoring == .stopped else { return }
+        scrollSession &+= 1
+        let token = scrollSession
+        scrollService.onFailure = { [weak self] in
+            guard let self, self.scrollSession == token, self.started, self.scrollMonitoring != .failed else { return }
+            self.system.refreshPermission()
+            guard self.scrollSession == token else { return }
+            self.scrollFailed()
         }
-        setScrollStatus(scrollMonitoring == .running ? "Ready — hold the mouse wheel" : scrollFailureStatus)
+        scrollService.onRecovery = { [weak self] starting in
+            guard let self, self.scrollSession == token, self.started, self.scrollMonitoring != .failed else { return }
+            self.scrollMonitoring = starting ? .starting : .running
+            self.setScrollStatus(starting ? "Starting…" : "Ready — hold the mouse wheel")
+        }
+        scrollMonitoring = .starting
+        setScrollStatus("Starting…")
+        let running = scrollService.start(readSettings: { [scroll] in scroll.settings }, exclusions: scroll.excludedBundleIDs)
+        guard token == scrollSession, scrollMonitoring == .starting else { return }
+        if running {
+            scrollMonitoring = .running
+            setScrollStatus("Ready — hold the mouse wheel")
+        } else { scrollFailed() }
     }
+
+    private func scrollFailed() {
+        scrollMonitoring = .failed
+        let detail = inputAccessNeedsRetry ? "Input access unavailable" : "Monitoring stopped"
+        setScrollStatus(detail)
+        system.record(inputAccessNeedsRetry
+            ? "Middle scrolling needs input access. Restore Accessibility access, then retry monitoring."
+            : "Middle scrolling stopped. Retry monitoring in Settings.")
+    }
+
     private func setScrollStatus(_ value: String) { if scroll.status != value { scroll.status = value } }
 
     func stop() {
+        guard started else { return }
         started = false
-        quitMonitor.stop(); quitStarted = false
-        scrollService.stopImmediately(); scrollMonitoring = .stopped
+        scrollSession &+= 1
+        if quitStarted { quitMonitor.stop(); quitStarted = false }
+        if scrollMonitoring != .stopped || scrollService.hasTap { scrollService.stopImmediately() }
+        scrollMonitoring = .stopped
+        quit.setMonitoringState(.paused)
+        setScrollStatus("Off")
+        system.onPermissionChange = nil
+        quit.onConfigurationChange = nil
+        quit.onMonitoringRetry = nil
         scroll.onEnabledChange = nil
         scroll.onExclusionsChange = nil
-        permissionTimer?.invalidate(); permissionTimer = nil
+        scrollService.onRecovery = nil
+        scrollService.onFailure = nil
+        scrollService.onAuxiliaryPress = nil
+        scrollService.onMiddleClickBegan = nil
+        scrollService.onMiddleClickFinished = nil
+        scrollService.onMiddleClickMoved = nil
+        pollIfNeeded(false)
         subscriptions.removeAll()
         menuApplication = nil
-        workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }; workspaceObservers.removeAll()
+        workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        workspaceObservers.removeAll()
+        if let displayObserver { NotificationCenter.default.removeObserver(displayObserver) }
+        displayObserver = nil
     }
 }

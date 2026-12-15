@@ -11,8 +11,11 @@ class MiddleScrollService {
     var onMiddleClickBegan: ((CGEvent, MiddleScrollWindowSnapshot) -> UInt64?)?
     var onMiddleClickFinished: ((UInt64, CGEvent?) -> Void)?
     var onMiddleClickMoved: ((UInt64, CGPoint) -> Void)?
+    var onRecovery: ((Bool) -> Void)?
+    private var tapID: UUID?
     var onFailure: (() -> Void)?
-    private(set) var inputAccessUnavailable = false
+    private var filterDenied = false
+    var inputAccessUnavailable: Bool { filterDenied }
 
     private var tap: CFMachPort?
     private var permissionWatchdog: InputTapPermissionWatchdog?
@@ -21,7 +24,6 @@ class MiddleScrollService {
     private var displayLink: CADisplayLink?
     private var lastDisplayCheck: TimeInterval?
     private var observers: [NSObjectProtocol] = []
-    private var screenObserver: NSObjectProtocol?
     private var readSettings: () -> ScrollSettings = { ScrollSettings() }
     private var exclusions: Set<String> = []
     private var enabled = false
@@ -93,19 +95,19 @@ class MiddleScrollService {
         refreshEligibleProcesses()
         cancel(reason: "restart")
         enabled = true
-        retryUsed = false
         guard InputTapPermissionProbe.check() else {
-            inputAccessUnavailable = true
+            filterDenied = true
             debugLog("start denied input access")
             stopImmediately()
             return false
         }
-        inputAccessUnavailable = false
+        filterDenied = false
         if let tap, permissionWatchdog?.allowsInput == true, CGEvent.tapIsEnabled(tap: tap) {
             installObservers()
             return true
         }
         removeTap()
+        retryUsed = false
         let types: [CGEventType] = [.otherMouseDown, .otherMouseUp, .otherMouseDragged, .mouseMoved,
                                     .keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
@@ -122,12 +124,14 @@ class MiddleScrollService {
             return consume ? nil : Unmanaged.passUnretained(event)
         }, userInfo: Unmanaged.passUnretained(self).toOpaque())
         if let tap {
+            let id = UUID()
+            tapID = id
             let watchdog = InputTapPermissionWatchdog(readPermission: { InputTapPermissionProbe.check() }, detach: {
                 CGEvent.tapEnable(tap: tap, enable: false)
                 CFMachPortInvalidate(tap)
             }, onRevoked: { [weak self] in
                 DispatchQueue.main.async {
-                    guard let self, self.permissionWatchdog?.allowsInput == false else { return }
+                    guard let self, self.tapID == id, self.permissionWatchdog?.wasRevoked == true else { return }
                     self.permissionLost()
                 }
             })
@@ -160,7 +164,7 @@ class MiddleScrollService {
     }
 
     func stop() {
-        guard trusted(), permissionWatchdog?.allowsInput != false else {
+        guard trusted(), permissionWatchdog?.allowsInput != false, tap.map({ CGEvent.tapIsEnabled(tap: $0) }) != false else {
             stopImmediately()
             return
         }
@@ -182,7 +186,7 @@ class MiddleScrollService {
 
     private func permissionLost() {
         let wasActive = tap != nil || enabled || sequence != nil
-        inputAccessUnavailable = true
+        filterDenied = true
         stopImmediately()
         if wasActive { onFailure?() }
     }
@@ -191,6 +195,7 @@ class MiddleScrollService {
     private func recoverAfterTimeout() -> Bool {
         guard enabled, !retryUsed, let tap, let watchdog = permissionWatchdog else { return false }
         retryUsed = true
+        onRecovery?(true)
         watchdog.checkBeforeRecovery { [weak self] allowed in
             DispatchQueue.main.async {
                 guard let self, self.enabled, self.permissionWatchdog === watchdog else { return }
@@ -199,7 +204,7 @@ class MiddleScrollService {
                     CGEvent.tapEnable(tap: tap, enable: true)
                     return CGEvent.tapIsEnabled(tap: tap)
                 }
-                guard !resumed else { return }
+                guard !resumed else { self.onRecovery?(false); return }
                 if watchdog.wasRevoked {
                     self.permissionLost()
                 } else {
@@ -636,6 +641,7 @@ class MiddleScrollService {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
         }
+        tapID = nil
         permissionWatchdog = nil
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         source = nil
@@ -655,20 +661,10 @@ class MiddleScrollService {
 
     private func installObservers() {
         guard observers.isEmpty else { return }
-        screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
-                                                                object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.cancel(reason: "display change") }
-        }
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
                      NSWorkspace.didActivateApplicationNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshEligibleProcesses() }
-            })
-        }
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
-                     NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.activeSpaceDidChangeNotification] {
-            observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.cancel(reason: "session change") }
             })
         }
     }
@@ -677,8 +673,6 @@ class MiddleScrollService {
         eligibleProcesses.removeAll()
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         observers.removeAll()
-        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
-        screenObserver = nil
     }
 
     private func hideIndicator() {

@@ -48,7 +48,7 @@ struct SettingsView: View {
                     case .general: GeneralPane(model: model)
                     case .quit: QuitPane(model: model.quit)
                     case .scroll: ScrollPane(model: model.scroll)
-                    case .activity: ActivityPane(model: model.quit)
+                    case .activity: ActivityPane(model: model.system)
                     }
                 }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -58,9 +58,10 @@ struct SettingsView: View {
 
 private struct GeneralPane: View {
     @ObservedObject var model: UtilityModel
+    @ObservedObject private var system: SystemModel
     @ObservedObject private var quit: QuitModel
     @ObservedObject private var scroll: ScrollModel
-    init(model: UtilityModel) { self.model = model; quit = model.quit; scroll = model.scroll }
+    init(model: UtilityModel) { self.model = model; system = model.system; quit = model.quit; scroll = model.scroll }
     var body: some View {
         Text("A few useful changes to how your Mac feels. Enable each one when you need it.").foregroundStyle(.secondary)
         GroupBox {
@@ -74,8 +75,8 @@ private struct GeneralPane: View {
         }
         GroupBox {
             VStack(alignment: .leading, spacing: 9) {
-                Label(quit.accessibilityGranted && !model.inputAccessNeedsRetry ? "Accessibility allowed" : "Accessibility access",
-                      systemImage: quit.accessibilityGranted && !model.inputAccessNeedsRetry ? "checkmark.shield" : "hand.raised")
+                Label(system.accessibilityGranted && !model.inputAccessNeedsRetry ? "Accessibility allowed" : "Accessibility access",
+                      systemImage: system.accessibilityGranted && !model.inputAccessNeedsRetry ? "checkmark.shield" : "hand.raised")
                     .font(.headline)
                 Text("Quit on Close checks close controls and windows. Middle scrolling turns a held mouse button into scrolling. Your input stays on this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -84,19 +85,19 @@ private struct GeneralPane: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
-                    if !quit.accessibilityGranted && (quit.enabled || scroll.enabled) {
-                        Button("Allow access…") { quit.requestAccessibility() }
+                    if !system.accessibilityGranted && (quit.enabled || scroll.enabled) {
+                        Button("Allow access…") { system.requestAccessibility() }
                     }
-                    Button("Open System Settings") { quit.openAccessibilitySettings() }
+                    Button("Open System Settings") { system.openAccessibilitySettings() }
                     Button("Check again") { model.refresh() }
                 }.controlSize(.small)
-                if quit.accessibilityGranted && (quit.enabled || scroll.enabled) {
+                if system.accessibilityGranted && (quit.enabled || scroll.enabled) {
                     Button("Retry monitoring") { model.retry() }.controlSize(.small)
                 }
             }.padding(6)
         }
-        Toggle("Launch at login", isOn: $quit.launchAtLogin)
-        if let message = quit.loginMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
+        Toggle("Launch at login", isOn: $system.launchAtLogin)
+        if let message = system.loginMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
         HStack {
             Link("Releases & updates", destination: URL(string: "https://github.com/Mxlted/mxlt-utils/releases")!)
             Spacer()
@@ -187,7 +188,7 @@ private struct ExceptionList: View {
 }
 
 private struct ActivityPane: View {
-    @ObservedObject var model: QuitModel
+    @ObservedObject var model: SystemModel
     var body: some View {
         Text("Recent state changes and verified close attempts. Kept only for this session, up to 80 entries. No document names or input history.").font(.caption).foregroundStyle(.secondary)
         if model.activity.isEmpty { Text("No activity yet.").foregroundStyle(.secondary) }

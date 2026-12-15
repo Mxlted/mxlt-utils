@@ -80,7 +80,7 @@ final class CloseLifetimeTests: XCTestCase {
         let quit = model()
         let monitor = CloseMonitor(model: quit, worker: worker, timing: clock, readPID: { _ in getpid() }, applicationForPID: { _ in .current }, eligibility: { _ in true },
                                    terminate: { _, _ in XCTFail(); return false })
-        let initialCount = quit.activity.count
+        let initialCount = quit.system.activity.count
         for stalled in [false, true] {
             if stalled { queue.suspend() }
             monitor.handle(.leftMouseDown, event: mouse(.leftMouseDown, time: 9.9))
@@ -96,7 +96,7 @@ final class CloseLifetimeTests: XCTestCase {
             XCTAssertEqual(monitor.hasPendingAttempt, stalled)
             monitor.cancelForAuxiliaryInput()
             XCTAssertFalse(monitor.hasPendingAttempt)
-            XCTAssertEqual(quit.activity.count, initialCount)
+            XCTAssertEqual(quit.system.activity.count, initialCount)
         }
     }
 
