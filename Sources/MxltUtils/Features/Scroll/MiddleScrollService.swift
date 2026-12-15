@@ -193,25 +193,28 @@ class MiddleScrollService {
 
     /// Schedule one recovery attempt without querying permission in the input callback.
     private func recoverAfterTimeout() -> Bool {
-        guard enabled, !retryUsed, let tap, let watchdog = permissionWatchdog else { return false }
+        guard enabled, !retryUsed, tap != nil, let watchdog = permissionWatchdog else { return false }
         retryUsed = true
         onRecovery?(true)
-        watchdog.checkBeforeRecovery { [weak self] allowed in
-            DispatchQueue.main.async {
-                guard let self, self.enabled, self.permissionWatchdog === watchdog else { return }
-                guard allowed else { self.permissionLost(); return }
-                let resumed = watchdog.performIfAllowed {
-                    CGEvent.tapEnable(tap: tap, enable: true)
-                    return CGEvent.tapIsEnabled(tap: tap)
-                }
-                guard !resumed else { self.onRecovery?(false); return }
-                if watchdog.wasRevoked {
-                    self.permissionLost()
-                } else {
-                    self.stopImmediately()
-                    self.onFailure?()
-                }
+        // Only the permission result crosses queues. Read the native port on
+        // main after checking that the originating watchdog is still installed.
+        let resume: @MainActor @Sendable (Bool) -> Void = { [weak self] allowed in
+            guard let self, self.enabled, self.permissionWatchdog === watchdog, let tap = self.tap else { return }
+            guard allowed else { self.permissionLost(); return }
+            let resumed = watchdog.performIfAllowed {
+                CGEvent.tapEnable(tap: tap, enable: true)
+                return CGEvent.tapIsEnabled(tap: tap)
             }
+            guard !resumed else { self.onRecovery?(false); return }
+            if watchdog.wasRevoked {
+                self.permissionLost()
+            } else {
+                self.stopImmediately()
+                self.onFailure?()
+            }
+        }
+        watchdog.checkBeforeRecovery { allowed in
+            DispatchQueue.main.async { resume(allowed) }
         }
         return true
     }
