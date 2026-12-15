@@ -8,16 +8,16 @@
 <p align="center">Quit apps when you close their last window. Hold the mouse wheel to scroll in any direction.<br>Use either feature or both from your Mac’s menu bar.</p>
 
 <p align="center">
-  <a href="https://github.com/Mxlted/mxlt-utils/releases"><img src="https://img.shields.io/github/v/release/Mxlted/mxlt-utils?label=release&amp;color=3aab91" alt="Latest release"></a>
+  <a href="https://github.com/Mxlted/mxlt-utils/releases"><img src="https://img.shields.io/github/v/release/Mxlted/mxlt-utils?label=release&amp;color=b74a18" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-555555?logo=apple&amp;logoColor=white" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Apple_silicon-arm64-555555" alt="Apple silicon builds">
   <a href="https://github.com/Mxlted/mxlt-utils/actions/workflows/ci.yml"><img src="https://github.com/Mxlted/mxlt-utils/actions/workflows/ci.yml/badge.svg?branch=main" alt="Build and test status"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3aab91" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-b74a18" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.4.0/mxlt-utils-0.4.0-macos-arm64.dmg"><strong>Download for Mac</strong></a> ·
-  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.4.0/SHA256SUMS.txt">Checksums</a> ·
+  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.5.0/mxlt-utils-0.5.0-macos-arm64.dmg"><strong>Download for Mac</strong></a> ·
+  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.5.0/SHA256SUMS.txt">Checksums</a> ·
   <a href="https://github.com/Mxlted/mxlt-utils/releases">Release notes</a> ·
   <a href="https://github.com/Mxlted/mxlt-utils/issues/new/choose">Report an issue</a>
 </p>
@@ -25,7 +25,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/images/settings-light.png">
-    <img src="docs/images/settings.png" width="688" alt="Middle scrolling in the current source build, with a local preview, speed, dead zone, smoothing, direction and app exceptions">
+    <img src="docs/images/settings.png" width="688" alt="Middle scrolling settings with a local preview, speed, dead zone, smoothing, direction and app exceptions">
   </picture>
 </p>
 
@@ -40,6 +40,8 @@ If TextEdit, Preview or QuickTime Player opens straight to a file picker, clicki
 Only the red button supports **Quit after any window** and **Shift-click to force quit**. Both options are off by default. Force quitting can discard unsaved work.
 
 ## Middle scrolling
+
+Open **Middle scrolling → Try scrolling** in Settings to test your speed and dead zone before enabling the feature.
 
 Hold the middle button and move the pointer in any direction, even diagonally. The farther you move, the faster you scroll. Hold still to keep that speed.
 

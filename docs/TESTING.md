@@ -34,6 +34,16 @@ git diff --check
 git diff --cached --check
 ```
 
+## 0.5.0 Settings and app icon
+
+All 270 tests passed in Debug and Release on Apple silicon running macOS 27.3. The Settings window tests cover the four panes, both appearances and constrained window sizes. With disposable preferences, Accessibility actions exercised navigation, the scrolling example, Pause and Resume, the feature switches, exception recovery and clearing Activity. The force-quit confirmation was canceled.
+
+Regenerating the ten icon sizes in a clean directory produced identical PNG and ICNS files. Check the small menu bar symbol separately. It uses a template drawing so it can follow the system appearance.
+
+With both features enabled and force quit off, synthetic input to disposable AppKit windows verified short middle clicks, held scrolling, Escape, last-window quit and protection for a minimized window. The fixture stayed open after Escape canceled a save sheet. This checks keyboard cancellation only. Tab close buttons, middle clicks and ⌘W were tested with one and two tabs.
+
+Physical mouse behavior, mixed display scaling, Chrome, a full VoiceOver pass and the macOS 14 runtime remain unverified for this version.
+
 ## 0.4.0 reliability checks
 
 All 268 tests passed in Debug and Release on Apple silicon running macOS 27.2.1. Eight additional checks sent synthetic input through a running Developer ID signed candidate with both features enabled. Each used a fresh AppKit fixture. The app stayed open when another tab remained and quit after the last tab closed by close button, middle click or ⌘W. The last-tab ⌘W check passed three times with newly activated apps.

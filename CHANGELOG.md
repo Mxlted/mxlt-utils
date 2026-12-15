@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- A new app icon combines the mouse pointer and close button. Look for the same shape in the menu bar.
+- Use the Settings toolbar to switch between General, Quit on Close, Middle scrolling and Activity. Open either feature from General without turning it on.
+- Try scrolling with a left-button drag or play an example before granting Accessibility access.
+- The status bar keeps Pause and Resume in reach and links to the settings that need attention. Lists needing review appear first, with icons for installed apps.
+- The middle scrolling indicator now marks the starting point with four directional arrows.
+
 ## 0.4.0
 
 - Quit on Close checks which windows remain, even when the window count stays the same. It discards outdated clicks and ⌘W requests.
