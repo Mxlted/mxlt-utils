@@ -294,7 +294,11 @@ final class AccessibilityClient {
                                      verifiedHostedPanel: Bool) throws -> CloseControl? {
         var button = hit
         for depth in 0...4 {
-            if try string(button, kAXRoleAttribute) == kAXButtonRole { break }
+            let role = try string(button, kAXRoleAttribute)
+            if role == kAXButtonRole { break }
+            // The window is the upper bound for a Cancel control. Continuing
+            // into AXApplication can fail on AXParent before native tab proof.
+            if role == kAXWindowRole || role == kAXApplicationRole { return nil }
             guard depth < 4, let parent = try element(button, kAXParentAttribute) else { return nil }
             button = parent
         }

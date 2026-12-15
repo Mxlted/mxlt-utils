@@ -841,6 +841,21 @@ final class AdditionalCloseCaptureTests: XCTestCase {
         }
     }
 
+    func testDialogProbeStopsAtWindowBeforeResolvingNativeTabSibling() throws {
+        let fixture = Fixture()
+        fixture.useSiblingHit()
+        // AppKit exposes a leaf rendering group, the tab strip, then the window.
+        // AXApplication above it has no AXParent. Dialog discovery must stay local.
+        fixture.setAttribute(fixture.ancestors[0], kAXParentAttribute, fixture.window)
+        fixture.setAttribute(fixture.window, kAXRoleAttribute, kAXWindowRole as CFString)
+        fixture.setAttribute(fixture.window, kAXParentAttribute, nil, error: .attributeUnsupported)
+        let result = fixture.client().captureCloseControl(at: fixture.point,
+            eventTime: ProcessInfo.processInfo.systemUptime, targetPID: fixture.pid,
+            includingTabs: true, includingDialogCancel: true)
+        XCTAssertEqual(try XCTUnwrap(result).trigger, .tabButton)
+        XCTAssertFalse(fixture.attributeNames.contains { CFEqual($0.0, fixture.window) && $0.1 == kAXParentAttribute })
+    }
+
     func testTabProofKeepsWindowMembershipThroughImmediateNativeClose() throws {
         let fixture = Fixture()
         fixture.beforeFinalButtonRead = { fixture.empty = true }
