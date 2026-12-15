@@ -34,7 +34,9 @@ git diff --check
 git diff --cached --check
 ```
 
-## Reliability checks on the development branch
+## 0.4.0 reliability checks
+
+All 268 tests passed in Debug and Release on Apple silicon running macOS 27.2.1. Eight additional checks sent synthetic input through a running Developer ID signed candidate with both features enabled. Each used a fresh AppKit fixture. The app stayed open when another tab remained and quit after the last tab closed by close button, middle click or ⌘W. The last-tab ⌘W check passed three times with newly activated apps.
 
 - Policy tests cover the actual set of surviving windows, close timing, independent axis stops and reversals, fractional travel, irregular frame times and display placement.
 - Controlled AX data exercises duplicates, reordering, replacements, stale focus, failed reads and hosted-panel recovery. The monitor and scrolling service tests use in-memory CGEvents, controllable clocks and queues, plus posting and termination recorders. The combined tab case requires paired posting and stable disappearance before exactly one graceful request. Test force only with a recording sink.

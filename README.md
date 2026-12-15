@@ -8,7 +8,7 @@
 <p align="center">A growing collection of small, native utilities for your Mac.<br>Built by <a href="https://github.com/Mxlted">Mxlted</a>.</p>
 
 <p align="center">
-  <a href="https://github.com/Mxlted/mxlt-utils/releases"><img src="https://img.shields.io/github/v/release/Mxlted/mxlt-utils?include_prereleases&amp;label=release&amp;color=3aab91" alt="Latest release, including previews"></a>
+  <a href="https://github.com/Mxlted/mxlt-utils/releases"><img src="https://img.shields.io/github/v/release/Mxlted/mxlt-utils?label=release&amp;color=3aab91" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-555555?logo=apple&amp;logoColor=white" alt="macOS 14 or later">
   <img src="https://img.shields.io/badge/Apple_silicon-arm64-555555" alt="Apple silicon builds">
   <a href="https://github.com/Mxlted/mxlt-utils/actions/workflows/ci.yml"><img src="https://github.com/Mxlted/mxlt-utils/actions/workflows/ci.yml/badge.svg?branch=main" alt="Build and test status"></a>
@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.3.10/mxlt-utils-0.3.10-macos-arm64.dmg"><strong>Download for Mac</strong></a> ·
+  <a href="https://github.com/Mxlted/mxlt-utils/releases/download/v0.4.0/mxlt-utils-0.4.0-macos-arm64.dmg"><strong>Download for Mac</strong></a> ·
   <a href="#features">Features</a> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="https://github.com/Mxlted/mxlt-utils/releases">Release notes</a> ·
@@ -27,7 +27,7 @@
   <img src="docs/images/settings.png" width="640" alt="Middle scrolling settings in the dark appearance, with scroll speed, dead zone, direction, smoothing and app exceptions">
 </p>
 
-*Middle scrolling in the development build. The download above is the published v0.3.10 preview.*
+*Middle scrolling settings in a development build of 0.4.0.*
 
 mxlt-utils brings everyday Mac conveniences together in one menu bar app. It grows as new needs come up, with each utility kept focused, optional, and easy to configure.
 
@@ -57,10 +57,10 @@ Available features:
 
 Each feature has its own switch. Enable just the tools you need, pause everything from the menu bar, and optionally launch at login. Turning a feature off stops its monitoring and keeps your settings for next time.
 
-## Changes in the development build
+## What’s new in 0.4.0
 
 - Quit on Close checks which windows remain before requesting a quit. If the original window or the result of a close is uncertain, the app stays open.
-- Short middle clicks stay tied to the window under the original press. When you stop moving along one axis during a diagonal scroll, that axis stops immediately.
+- Short middle clicks stay tied to the window under the original press. Move back in line with the anchor to switch from diagonal scrolling to straight up, down or sideways without drift.
 - General and the menu show which feature needs attention. **Check again** refreshes access. **Retry monitoring** restarts failed monitoring and leaves healthy features running.
 - Settings remembers the display you used. Press **⌘1** through **⌘4** to switch panes.
 - If a saved exception list is damaged, only that feature pauses. Review the recovered entries in its pane, add missing apps and click **Use reviewed list**. An intentionally empty list stays empty.
@@ -69,15 +69,15 @@ Each feature has its own switch. Enable just the tools you need, pause everythin
 
 **Requires macOS 14 Sonoma or later and an Apple silicon Mac.** A mouse with a clickable wheel or middle button is needed for middle scrolling.
 
-1. [Download the DMG](https://github.com/Mxlted/mxlt-utils/releases/download/v0.3.10/mxlt-utils-0.3.10-macos-arm64.dmg).
+1. [Download the DMG](https://github.com/Mxlted/mxlt-utils/releases/download/v0.4.0/mxlt-utils-0.4.0-macos-arm64.dmg).
 2. Open it and drag **mxlt-utils** into **Applications**.
 3. Launch **mxlt-utils** and turn on the features you want. Features start off.
 4. When prompted, allow **mxlt-utils** in **System Settings → Privacy & Security → Accessibility**, then return to the app and click **Check again**.
 
-The app and DMG are Developer ID signed and notarized. Download checksums are included with each release.
+The app and DMG are Developer ID signed, notarized by Apple and stapled. [Verify the download checksum](https://github.com/Mxlted/mxlt-utils/releases/download/v0.4.0/SHA256SUMS.txt).
 
 > [!NOTE]
-> **v0.3.10 is a preview release.** App compatibility and hardware coverage are still growing. See [tested environments and known limits](docs/TESTING.md#compatibility-evidence) before relying on a particular setup. Updates are downloaded manually from [Releases](https://github.com/Mxlted/mxlt-utils/releases).
+> See [tested environments and known limits](docs/TESTING.md#compatibility-evidence) before relying on a particular setup. Updates are downloaded manually from [Releases](https://github.com/Mxlted/mxlt-utils/releases).
 
 ## Privacy & permissions
 
@@ -134,7 +134,7 @@ Scrolling stays with the app, window, and starting point where you pressed, incl
 
 A short, stationary press of up to half a second is delivered as a paired middle click only when the original target can still be verified. Longer stationary holds and canceled gestures do not produce clicks. Some apps limit scrolling to one axis. Secure input, remote desktops, and other input tools can affect compatibility.
 
-Physical mouse, multi-display, and wider app coverage remain preview limitations. See the [testing guide](docs/TESTING.md) for exactly what has been checked.
+Physical mouse behavior, mixed display scaling and compatibility with other apps can vary. See the [testing guide](docs/TESTING.md) for exactly what has been checked.
 
 </details>
 

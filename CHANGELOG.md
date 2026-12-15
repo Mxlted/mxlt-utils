@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- Quit on Close checks which windows remain, even when the window count stays the same. It discards outdated clicks and ⌘W requests.
+- Short middle clicks stay with the original window. Moving, covering or closing that window cancels a pending click.
+- Diagonal scrolling stops cleanly on one axis while continuing along the other.
+- General and the menu identify which feature needs access or a retry. Healthy features stay active during recovery.
+- A damaged exception list pauses only its own feature for review. Valid entries are kept and force quit still requires explicit opt-in.
+- Settings remembers its display, keeps its minimum size and supports ⌘1 through ⌘4 to switch panes.
+
 ## 0.3.10
 
 - Quit on Close discards window checks that finish after their Accessibility deadline.

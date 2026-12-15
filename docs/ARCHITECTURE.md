@@ -18,6 +18,8 @@ The passive `CloseMonitor` owns one attempt and its release deadline on the main
 
 Only a matching original recipient, control and release can authorize confirmation. Every AX window list must contain unique identities. The adapter compares identities with `CFEqual` and passes sets of original indices into `CloseSession`. Confirmation requires stable membership even in any-window mode. An already-missing ⌘W target needs a destruction notification from its pre-key observer. A later focus change cannot supply a new target. Tabs, ⌘W and verified standalone Cancel stay graceful and last-window only. Force requires opt-in, Shift and a red-button capture completed by release. The monitor rechecks process identity, protection, visibility, access and freshness immediately before termination.
 
+The menu and shortcut monitor observe changes to the foreground application together. An activation notification can arrive while the previous app is still in front. The monitor verifies the foreground process before preparing a ⌘W target and again on key down. When classifying a click, the dialog check stops at the window so it can still resolve an adjacent native tab control.
+
 ## Shared middle button
 
 The `MiddleScrollService` filtering tap cancels prior quit intent on original auxiliary input before any bypass. An eligible press pins the stamped window geometry immediately. Full coverage validation and posting run outside the callback. `MiddleScrollTarget` separates process checks on main from immutable window evidence on the worker. Only the live `MiddleScrollIndicator` surface can be ignored among this app’s windows.
