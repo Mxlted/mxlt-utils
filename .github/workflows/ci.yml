@@ -40,38 +40,15 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
       - name: Show toolchain
         run: swift --version
-      - name: Check development scripts and disposable builds
-        run: |
-          set -euo pipefail
-          for script in scripts/*.sh; do bash -n "$script"; done
-          node --check scripts/read-browser-evidence.mjs
-          ./scripts/run-fixture-pair.py --help >/dev/null
-          for runner in scripts/run-{native,browser}-checks.swift; do
-            xcrun swiftc -swift-version 5 -typecheck "$runner"
-          done
-          ./scripts/test-build-guards.sh
-      - name: Run Debug and Release tests
-        run: |
-          swift test
-          swift test -c release
-      - name: Check concurrency diagnostics
-        run: swift build -Xswiftc -strict-concurrency=complete -Xswiftc -warn-concurrency
-      - name: Verify ad hoc app and fixture
-        run: |
-          set -euo pipefail
-          mkdir -p build
-          scratch="$(mktemp -d "$PWD/build/ci.XXXXXX")"
-          export FIXTURE_BUNDLE_PATH="$scratch/mxlt-utils Fixture.app"
-          export APP_BUNDLE_PATH="$scratch/mxlt-utils.app"
-          ./scripts/build-fixture.sh
-          CODE_SIGN_IDENTITY=- ./scripts/build.sh
-          for bundle in "$FIXTURE_BUNDLE_PATH" "$APP_BUNDLE_PATH"; do
-            plist="$bundle/Contents/Info.plist"
-            codesign --verify --deep --strict "$bundle"
-            plutil -lint "$plist"
-            test "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = 14.0
-            binary="$bundle/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
-            lipo "$binary" -verify_arch "$(uname -m)"
-            xcrun vtool -show-build "$binary" | grep -Eq 'minos 14\.0$'
-          done
-          "$FIXTURE_BUNDLE_PATH/Contents/MacOS/MxltUtilsFixture" --check-tab-dispatch
+      # The same checks as on a developer's Mac, one build at a time to suit a small runner.
+      - name: Debug tests
+        run: ./scripts/check.sh debug
+      - name: Release tests
+        run: ./scripts/check.sh release
+      - name: Ad hoc app and fixture
+        run: ./scripts/check.sh bundles
+      - name: Scripts, build guards and documentation
+        run: ./scripts/check.sh scripts guards docs
+      - name: Show the logs
+        if: failure()
+        run: tail -n 200 .build/check/*.log
