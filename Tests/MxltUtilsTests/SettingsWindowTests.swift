@@ -111,7 +111,7 @@ final class SettingsWindowTests: XCTestCase {
                 XCTAssertEqual(panel.minSize, NSSize(width: 640, height: 530))
             }
         }
-        XCTAssertFalse(model.isPolling)
+        XCTAssertNil(model.pollInterval)
         XCTAssertFalse(quit.enabled)
         XCTAssertFalse(model.scroll.enabled)
         XCTAssertFalse(quit.forceQuitEnabled)

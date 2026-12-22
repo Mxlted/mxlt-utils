@@ -9,6 +9,15 @@ public struct InstallerEjection: Sendable {
 
     public init() {}
 
+    /// A window shows the installer, or its close is being confirmed.
+    public var isTracking: Bool { !open.isEmpty }
+
+    /// Every check asks Finder several questions. Ask twice a second while a close matters, and
+    /// less and less often until a window shows an installer.
+    public static func pause(after previous: TimeInterval, tracking: Bool) -> TimeInterval {
+        tracking ? 0.5 : min(previous * 1.5, 2.5)
+    }
+
     public mutating func observe(openIDs: Set<Int32>, allIDs: Set<Int32>,
                                  inUse: @autoclosure () -> Bool, now: TimeInterval) -> Bool {
         guard now.isFinite, openIDs.isSubset(of: allIDs) else {

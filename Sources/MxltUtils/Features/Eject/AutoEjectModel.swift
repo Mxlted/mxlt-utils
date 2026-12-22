@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import MxltCore
 
 @MainActor
 final class AutoEjectModel: ObservableObject {
@@ -70,6 +71,7 @@ final class AutoEjectModel: ObservableObject {
             self?.access = result.access
             // Mount notifications wake us. No Finder polling without an installer.
             guard result.hasInstallers else { return }
+            var pause = 0.5
             while !Task.isCancelled {
                 let events = await worker.poll()
                 // Our own unmount notification may already have started a rescan.
@@ -84,7 +86,8 @@ final class AutoEjectModel: ObservableObject {
                         return
                     }
                 }
-                do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                pause = InstallerEjection.pause(after: pause, tracking: await worker.isTracking)
+                do { try await Task.sleep(for: .seconds(pause), tolerance: .seconds(pause / 5)) } catch { return }
             }
         }
     }

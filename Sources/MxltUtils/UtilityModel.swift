@@ -28,7 +28,7 @@ final class UtilityModel: ObservableObject {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var displayObserver: NSObjectProtocol?
     var sessionSuspended: Bool { suspension.isSuspended }
-    var isPolling: Bool { permissionTimer != nil }
+    var pollInterval: TimeInterval? { permissionTimer?.timeInterval }
     var observerCount: Int { workspaceObservers.count + (displayObserver == nil ? 0 : 1) }
 
     @Published var paused: Bool {
@@ -247,24 +247,29 @@ final class UtilityModel: ObservableObject {
         reconcile()
     }
 
-    private func pollIfNeeded(_ needed: Bool) {
-        guard needed != isPolling else { return }
-        if !needed {
-            permissionTimer?.invalidate()
-            permissionTimer = nil
-            return
+    /// Check often while access or a retry is needed, so the app reacts as soon as System Settings
+    /// does. Once everything runs this is only a backstop: scrolling watches its own taps.
+    private func updatePolling() {
+        let needed = started && !suspended && (wantsQuit || wantsScroll)
+        let interval: TimeInterval? = !needed ? nil : accessNeeded || canRetry ? 0.5 : 2
+        guard interval != pollInterval else { return }
+        permissionTimer?.invalidate()
+        permissionTimer = nil
+        guard let interval else { return }
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.system.refreshPermission()
+                self?.updatePolling() // A monitor can fail without any other change.
+            }
         }
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.system.refreshPermission() }
-        }
-        timer.tolerance = 0.05
+        timer.tolerance = interval / 10
         permissionTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
 
     private func reconcile() {
         guard started else { return }
-        pollIfNeeded(!suspended && (wantsQuit || wantsScroll))
+        defer { updatePolling() }
         eject.setActive(!suspended)
         if quit.suspended != suspended {
             applyingSuspension = true
@@ -357,7 +362,7 @@ final class UtilityModel: ObservableObject {
         scrollService.onMiddleClickBegan = nil
         scrollService.onMiddleClickFinished = nil
         scrollService.onMiddleClickMoved = nil
-        pollIfNeeded(false)
+        updatePolling()
         subscriptions.removeAll()
         menuApplication = nil
         workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }

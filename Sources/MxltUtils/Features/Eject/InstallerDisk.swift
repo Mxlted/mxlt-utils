@@ -16,17 +16,7 @@ struct InstallerDisk: Hashable, Sendable {
     let kind: Kind
 
     static func mounted() -> Set<InstallerDisk>? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-        process.arguments = ["info", "-plist"]
-        let output = Pipe()
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        guard !Task.isCancelled, (try? process.run()) != nil else { return nil }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationReason == .exit, process.terminationStatus == 0,
+        guard !Task.isCancelled, let data = try? run("/usr/bin/hdiutil", ["info", "-plist"], limit: 10),
               let mounts = mounts(in: data, owner: getuid()) else { return nil }
         return Set(mounts.compactMap { mount -> InstallerDisk? in
             guard !Task.isCancelled, let mediaID = identity(of: mount),
@@ -97,20 +87,43 @@ struct InstallerDisk: Hashable, Sendable {
         }
     }
 
-    private enum EjectError: Error { case refused }
-
     func eject() throws {
+        guard Self.identity(of: mount) == mediaID, !Task.isCancelled else { throw CancellationError() }
         // NSWorkspace can unmount the APFS volume but leave the backing image
         // attached. Ask diskutil to eject the device without forcing an unmount.
+        _ = try Self.run("/usr/sbin/diskutil", ["eject", mount.device], limit: 30)
+    }
+
+    enum ToolError: Error { case failed, timedOut }
+
+    /// Runs a system tool and returns what it printed. A tool that never finishes would otherwise
+    /// stop auto-eject for good, without a word.
+    static func run(_ path: String, _ arguments: [String], limit: TimeInterval) throws -> Data {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-        process.arguments = ["eject", mount.device]
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
+        process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        guard Self.identity(of: mount) == mediaID, !Task.isCancelled else { throw CancellationError() }
         try process.run()
+        let deadline = ProcessInfo.processInfo.systemUptime + limit
+        var data = Data()
+        while true {
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            var reader = pollfd(fd: output.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            let ready = remaining > 0 ? poll(&reader, 1, Int32(remaining * 1000)) : 0
+            if ready < 0, errno == EINTR { continue }
+            guard ready > 0 else {
+                process.terminate()
+                throw ToolError.timedOut
+            }
+            let chunk = output.fileHandleForReading.availableData
+            if chunk.isEmpty { break }
+            data.append(chunk)
+        }
         process.waitUntilExit()
-        guard process.terminationReason == .exit, process.terminationStatus == 0 else { throw EjectError.refused }
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else { throw ToolError.failed }
+        return data
     }
 }

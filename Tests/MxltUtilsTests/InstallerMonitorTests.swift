@@ -3,7 +3,7 @@ import XCTest
 import os
 @testable import MxltUtils
 
-final class InstallerMonitorTests: XCTestCase {
+final class InstallerMonitorTests: XCTestCase, @unchecked Sendable {
     private let disk = InstallerDisk(mount: .init(path: "/Volumes/Example", device: "/dev/disk9s1"),
                                      mediaID: 10, kind: .application)
     private let empty = FinderWindows(pid: 42, volumes: [:])
@@ -58,6 +58,24 @@ final class InstallerMonitorTests: XCTestCase {
         let final = await monitor.poll(now: 4)
         XCTAssertEqual(final, [.ejected])
         XCTAssertEqual(fixture.withLock { $0.attempts }, [disk, other])
+    }
+
+    func testBlockingRequestsRunOnTheirOwnQueue() async {
+        fixture.withLock { $0.mounted = [disk]; $0.windows = FinderWindows(pid: 42, volumes: [1: disk.mount.path]) }
+        let labels = OSAllocatedUnfairLock(initialState: Set<String>())
+        let note: @Sendable () -> Void = {
+            let label = String(cString: __dispatch_queue_get_label(nil))
+            labels.withLock { _ = $0.insert(label) }
+        }
+        var system = checks
+        system.mounted = { [mounted = checks.mounted] in note(); return mounted() }
+        system.windows = { [windows = checks.windows] in note(); return windows() }
+        let monitor = InstallerMonitor(system: system)
+        _ = await monitor.scan(requestAccess: false)
+        _ = await monitor.poll(now: 0)
+        let tracking = await monitor.isTracking
+        XCTAssertTrue(tracking)
+        XCTAssertEqual(labels.withLock { $0 }, [InstallerMonitor.queueLabel])
     }
 
     func testFailedReadFinderRelaunchAndPermissionLossDiscardClose() async {
@@ -170,11 +188,11 @@ final class InstallerMonitorTests: XCTestCase {
         XCTAssertEqual(fixture.withLock { $0.requests }, [true])
         XCTAssertEqual(fixture.withLock { $0.scans }, 0)
         XCTAssertFalse(model.accessNeeded)
-        XCTAssertFalse(model.isPolling)
+        XCTAssertNil(model.pollInterval)
         fixture.withLock { $0.access = .allowed }
         model.refresh()
         try await waitFor(.ready)
-        XCTAssertFalse(model.isPolling)
+        XCTAssertNil(model.pollInterval)
         XCTAssertEqual(fixture.withLock { $0.reads }, 0)
         model.paused = true
         XCTAssertNil(model.eject.access)

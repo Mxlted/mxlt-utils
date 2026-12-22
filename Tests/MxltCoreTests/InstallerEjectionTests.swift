@@ -22,6 +22,24 @@ final class InstallerEjectionTests: XCTestCase {
         XCTAssertFalse(observe(10))
     }
 
+    func testFinderIsAskedLessOftenOnlyWhileNoCloseCanBeMissed() {
+        var pauses = [0.5]
+        for _ in 0..<5 { pauses.append(InstallerEjection.pause(after: pauses.last!, tracking: false)) }
+        XCTAssertEqual(pauses, [0.5, 0.75, 1.125, 1.6875, 2.5, 2.5])
+        XCTAssertEqual(InstallerEjection.pause(after: 2.5, tracking: true), 0.5)
+
+        XCTAssertFalse(policy.isTracking)
+        observe(0, [1])
+        XCTAssertTrue(policy.isTracking)
+        observe(1)
+        XCTAssertTrue(policy.isTracking, "A close is being confirmed")
+        XCTAssertTrue(observe(2))
+        XCTAssertFalse(policy.isTracking)
+        observe(3, [1])
+        observe(4, others: [1])
+        XCTAssertFalse(policy.isTracking, "Navigated away")
+    }
+
     func testNavigationAwayIsNotACloseEvenIfThatWindowClosesLater() {
         observe(0, [1, 2])
         XCTAssertFalse(observe(1, others: [2]))

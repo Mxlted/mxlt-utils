@@ -46,6 +46,22 @@ final class InstallerDiskTests: XCTestCase {
         }
     }
 
+    func testDiskToolsReturnAllOutputAndCannotRunForever() throws {
+        XCTAssertEqual(try InstallerDisk.run("/bin/echo", ["ok"], limit: 10), Data("ok\n".utf8))
+        // More than a pipe holds, so the tool can only finish if it is read while it runs.
+        let large = try InstallerDisk.run("/bin/dd", ["if=/dev/zero", "bs=1024", "count=300"], limit: 10)
+        XCTAssertEqual(large.count, 300 * 1024)
+        XCTAssertThrowsError(try InstallerDisk.run("/usr/bin/false", [], limit: 10)) {
+            XCTAssertEqual($0 as? InstallerDisk.ToolError, .failed)
+        }
+        XCTAssertThrowsError(try InstallerDisk.run("/usr/bin/no-such-tool", [], limit: 10))
+        let start = ProcessInfo.processInfo.systemUptime
+        XCTAssertThrowsError(try InstallerDisk.run("/bin/sleep", ["30"], limit: 0.2)) {
+            XCTAssertEqual($0 as? InstallerDisk.ToolError, .timedOut)
+        }
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 10)
+    }
+
     func testFinderValidatesMembershipAndDecodesOnlyFileURLs() {
         let url = "file:///Volumes/Install%20Me/"
         let snapshot = FinderWindows.validated(pid: 42, before: [1, 3], paths: [url, ""], after: [1, 3])

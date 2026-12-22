@@ -57,7 +57,7 @@ final class UtilityModelTests: XCTestCase {
     private func makeModel(_ service: TestScrollService, monitor: TestQuitService? = nil, trusted: @escaping () -> Bool = { true }) -> UtilityModel {
         let suite = "MxltUtilsCoordinatorTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let quit = QuitModel(defaults: defaults, readAccessibility: trusted, readLoginStatus: { .notRegistered })
         let monitor = monitor ?? TestQuitService()
         monitor.model = quit
@@ -242,6 +242,32 @@ final class UtilityModelTests: XCTestCase {
     }
 
     @MainActor
+    func testTrustIsCheckedOftenOnlyWhileSomethingIsWaitingForIt() async {
+        var trusted = false
+        let service = TestScrollService()
+        let model = makeModel(service) { trusted }
+        model.start()
+        defer { model.stop() }
+        XCTAssertNil(model.pollInterval)
+        model.scroll.enabled = true
+        XCTAssertEqual(model.state, .accessNeeded)
+        XCTAssertEqual(model.pollInterval, 0.5)
+        trusted = true
+        model.refresh() // The first start fails, so a retry is waiting.
+        XCTAssertEqual(model.state, .scrollStopped)
+        XCTAssertEqual(model.pollInterval, 0.5)
+        service.canStart = true
+        model.retry()
+        XCTAssertEqual(model.state, .ready)
+        XCTAssertEqual(model.pollInterval, 2)
+        trusted = false
+        model.refresh()
+        XCTAssertEqual(model.pollInterval, 0.5)
+        model.paused = true
+        XCTAssertNil(model.pollInterval)
+    }
+
+    @MainActor
     func testResumeWhileSessionIsInactiveWaitsForFreshTrustAtActivation() async throws {
         var trusted = true
         var reads = 0
@@ -313,18 +339,18 @@ final class UtilityModelTests: XCTestCase {
         let model = makeModel(service, monitor: monitor) { trustChecks += 1; return true }
         model.start()
         model.start()
-        XCTAssertFalse(model.isPolling)
+        XCTAssertNil(model.pollInterval)
         XCTAssertEqual(model.observerCount, 8)
         model.quit.enabled = true
         model.scroll.enabled = true
         XCTAssertEqual([monitor.starts, service.starts], [1, 1])
-        XCTAssertTrue(model.isPolling)
+        XCTAssertEqual(model.pollInterval, 2)
         model.setSuspended(.systemSleep, true)
         model.setSuspended(.displaySleep, true)
         model.setSuspended(.inactiveSession, true)
         model.setSuspended(.systemSleep, false)
         model.setSuspended(.displaySleep, false)
-        XCTAssertFalse(model.isPolling)
+        XCTAssertNil(model.pollInterval)
         XCTAssertEqual(model.status, "Session inactive")
         model.paused = true
         let reads = trustChecks
@@ -350,7 +376,7 @@ final class UtilityModelTests: XCTestCase {
         model.stop()
         model.stop()
         recovery?(false)
-        XCTAssertFalse(model.isPolling)
+        XCTAssertNil(model.pollInterval)
         XCTAssertEqual(model.observerCount, 0)
         XCTAssertEqual([monitor.stops, service.immediateStops], [2, 1])
         XCTAssertFalse(model.quit.monitorRunning)
@@ -398,7 +424,7 @@ final class UtilityModelTests: XCTestCase {
         model.scroll.enabled = true
         service.tapPresent = true
         model.scroll.enabled = false
-        XCTAssertFalse(model.isPolling)
+        XCTAssertNil(model.pollInterval)
         XCTAssertEqual(service.stops, 1)
         trust = false
         model.refresh()

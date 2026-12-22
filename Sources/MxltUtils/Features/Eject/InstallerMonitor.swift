@@ -4,6 +4,11 @@ import MxltCore
 /// One worker per active session. All Finder, filesystem and eject requests
 /// stay off the main actor. A cancelled session cannot start another eject.
 actor InstallerMonitor {
+    static let queueLabel = "com.mxlted.mxlt-utils.installers"
+    /// These requests block, so they get a queue of their own instead of a shared Swift thread.
+    private let queue = DispatchSerialQueue(label: queueLabel, qos: .utility)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     struct System: Sendable {
         var access: @Sendable (Bool) -> FinderAccess = { FinderWindows.access(request: $0) }
         var mounted: @Sendable () -> Set<InstallerDisk>? = { InstallerDisk.mounted() }
@@ -17,6 +22,8 @@ actor InstallerMonitor {
     private var finderPID: pid_t?
 
     init(system: System) { self.system = system }
+
+    var isTracking: Bool { policies.values.contains(where: \.isTracking) }
 
     func scan(requestAccess: Bool) -> (access: FinderAccess, hasInstallers: Bool) {
         guard !Task.isCancelled else { return (.unavailable, false) }
