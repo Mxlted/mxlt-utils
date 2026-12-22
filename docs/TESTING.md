@@ -76,6 +76,7 @@ Use an isolated session with one copy of mxlt-utils, disposable preferences and 
 - Chrome is the only browser tested with native input, and that was version 0.1.0. Other Chromium and Electron apps are not covered by that result.
 - TextEdit, Preview and QuickTime Player are the apps whose startup file picker was tested. Others with the same system panel qualify. Custom choosers don't.
 - A close button pressed for about 10 ms or less can be missed. The app then stays open.
+- **⌘W** doesn't quit an app you have just opened until you click in it or switch away and back.
 - An installer window opened and closed again within a few seconds, long after the image was mounted, can be missed.
 - Apps that keep an empty window after their last tab closes stay running.
 - Physical mouse input, mixed display scaling, a full VoiceOver pass, live Discord and first-time Finder consent in a released build are not verified.

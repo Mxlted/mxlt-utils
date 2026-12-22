@@ -4,7 +4,7 @@ What was actually run for each version, newest first. Results apply to the build
 
 ## Unreleased, after 0.5.2
 
-December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read-only measurements and 15 hands-off minutes of a signed preview. No press, scroll, automatic eject or timeout recovery has been tried in the running app yet.
+December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read-only measurements and two runs of a signed preview: 15 minutes hands off, then nine in use. Pausing during a scroll, access revoked while running and recovery from a real timeout have not been tried in the running app.
 
 ### Idle input cost
 
@@ -15,7 +15,7 @@ December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read
 | Hands off, 27 s | 1.3 ms a second | 5.1 wakeups a second |
 | Pointer moving, 24 s | 44.9 ms a second | 488 moves a second, 89 µs each |
 
-An earlier run gave 107 µs a move. Quit on Close doesn't subscribe to pointer moves, so all of this came from the scrolling filter, which ignored every one of them. The next version stops subscribing to them while idle. Its cost for each move still has to be measured the same way.
+An earlier run gave 107 µs a move. Quit on Close doesn't subscribe to pointer moves, so all of this came from the scrolling filter, which ignored every one of them. The next version stops subscribing to them while idle, and its CPU use no longer rises with movement. The numbers are under **Signed preview, in use**.
 
 ### Signed preview, hands off
 
@@ -31,6 +31,33 @@ A Developer ID signed preview replaced the installed 0.5.2 for 15 minutes on Dec
 - Finder used 2 to 4 ms with nothing mounted, so most of the cost of the checks is gone until a window shows an installer. A window opened 14 seconds after mounting was noticed and brought back two checks a second: 3.1 ms for the app and 14.2 ms for Finder.
 - The tap for keys, clicks and pointer moves stayed off the whole time.
 - When the display went to sleep, the preview removed every tap and used no measurable CPU for ten minutes.
+
+### Signed preview, in use
+
+The same preview replaced 0.5.2 again later that day, with someone at the Mac, all three features on and Vorssaint running. The installed copy came back afterwards with identical settings.
+
+**Physical mouse, movement only.** The pointer moved 32,564 times in the first 190 seconds, and the tap for moves stayed off. In the 122 seconds with no other input, 19,038 moves cost -0.2 µs each, with a standard error of 1.0. That is no measurable cost, against 89 µs for 0.5.2.
+
+**Synthetic native events.** `scripts/run-native-checks.swift` ran from a terminal with Accessibility access, on a fresh fixture for each case.
+
+| Cases | Result |
+| --- | --- |
+| `click`, `fast-click`, `rapid-cancel` | Pass, with one tagged pair each |
+| `scroll`, `fast-scroll`, `nested-scroll`, `pin-target`, `escape` | Pass |
+| `covered-target`, `shift-bypass` | Pass, with nothing replayed |
+| `quit`, `tab-last`, `middle-tab-last` | Pass, with one graceful quit each |
+| `middle-tab-remains`, `remaining-window` with a minimized window, `cancel-close-escape` | Pass, and the fixture kept running |
+| `command-last`, `wheel`, `cancel-close` | Fail, and fail the same way on 0.5.2 |
+
+The second tap was on for 8 of the 549 seconds, only during presses, and for 1.6 seconds at the longest.
+
+**Computer use.** Closing the installer's Finder window by its red button ejected the disk 1.4 seconds later. A wheel click was not replayed, because the tool's own full-screen overlay covered the window. That is the intended refusal.
+
+The three failures:
+
+- **`command-last`: ⌘W doesn't quit an app that was only just opened.** Opened the normal way, the fixture stayed running in all 7 tries on the preview and all 4 on 0.5.2. The app comes to the front before its first window exists, so the monitor finds no window to remember and doesn't look again. Bringing Finder and then the fixture to the front first made ⌘W work in 3 of 3 tries on 0.5.2, while only waiting as long did not. Started as a plain process, as the fixture guide does, its window is usually there in time: 2 of 3 on each version. That is why earlier checks passed.
+- **`wheel`.** One posted wheel event arrived as 28, with the vertical direction reversed and none tagged by mxlt-utils, which doesn't subscribe to the wheel. Vorssaint does, so it is the likely cause. The case needs a run without it.
+- **`cancel-close`.** Another window of the fixture covers the sheet's Cancel button on this macOS, so the runner refuses to click. Earlier versions had the same result.
 
 ### Tests
 
