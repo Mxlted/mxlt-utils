@@ -4,7 +4,7 @@ What was actually run for each version, newest first. Results apply to the build
 
 ## Unreleased, after 0.5.2
 
-December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests and read-only measurements only. The new taps, timeout recovery and slower Finder checks have not run in a live app yet.
+December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read-only measurements and a launch check. The new taps, timeout recovery and slower Finder checks have not run with real access yet.
 
 ### Idle input cost
 
@@ -21,6 +21,7 @@ An earlier run gave 107 µs a move. Quit on Close doesn't subscribe to pointer m
 
 - 294 unit tests pass in Debug and Release, now in Swift 6 language mode.
 - Twelve deliberate faults in the new code, one at a time in scratch copies, each failed at least one test.
+- A separate ad hoc copy with its own bundle ID started, showed Settings and ran for a few seconds without a crash, first with every feature off, then with all on but no access. It filtered no input and ejected nothing.
 - The first Swift 6 run stopped with signal 5: a closure written on the main actor ran on the Accessibility queue. Closures that cross queues are now marked `@Sendable`, and every other callback was checked to run on the main thread.
 
 ### Measured and left alone
