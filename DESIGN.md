@@ -107,7 +107,7 @@ components:
 
 # Design System: mxlt-utils
 
-Recorded from the code after version 0.5.3. Colors and shared components are in `Sources/MxltUtils/Settings/SettingsComponents.swift`. The code wins if the two disagree. Sizes are in points on the Mac, written as `px` above because the format requires it.
+Recorded from the code as of version 0.5.4. Colors and shared components are in `Sources/MxltUtils/Settings/SettingsComponents.swift`. The code wins if the two disagree. Sizes are in points on the Mac, written as `px` above because the format requires it.
 
 ## Overview
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4
+
+- New illustrations in Settings for Quit on Close, Middle scrolling and Auto-eject installers. They are flat line drawings over one copper shape, in light and dark.
+
 ## 0.5.3
 
 - Middle scrolling no longer sits between you and your pointer, keys and other clicks while you aren't using it. It reads them only while you hold the wheel, so it uses far less energy as you move the mouse.

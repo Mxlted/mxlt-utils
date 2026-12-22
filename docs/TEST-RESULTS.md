@@ -2,6 +2,15 @@
 
 What was actually run for each version, newest first. Results apply to the build that was tested and don't validate a newer one. [Testing](TESTING.md) has the current procedures and known limits.
 
+## 0.5.4 Settings artwork
+
+December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Only the drawing of the three Settings illustrations changed, so nothing about input, quitting or ejecting was tested again. The 0.5.3 results below cover that code.
+
+- All 313 unit tests passed in Debug and Release.
+- All four panes were captured from real windows in light and dark, using a copy of the app with settings kept in memory and nothing monitoring. Both README screenshots come from that run.
+- The colors used with Increase Contrast were forced on in a separate drawing of the artwork. macOS returns its ordinary appearances unless the setting is on for the whole Mac, so the high contrast passes in `SettingsWindowTests` don't show those colors either.
+- A Developer ID signed build started and opened Settings.
+
 ## 0.5.3 ⌘W and idle input
 
 December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read-only measurements and four runs of signed previews: 15 minutes hands off, nine in use, then two for the ⌘W fixes with real keys. The last preview had the same code as 0.5.3, and the scrolling code is the same in all four. Pausing during a scroll, access revoked while running and recovery from a real timeout have not been tried in the running app.
