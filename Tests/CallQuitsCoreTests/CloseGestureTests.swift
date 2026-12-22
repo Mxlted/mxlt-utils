@@ -146,4 +146,9 @@ final class CloseShortcutTests: XCTestCase {
         XCTAssertNil(CloseShortcutIntent(processID: 0, startedAt: 10, observedAt: 10))
         XCTAssertNil(CloseShortcutIntent(processID: 42, startedAt: .nan, observedAt: 0))
     }
+
+    func testAppThatDoesNotAnswerIsAskedLessAndLessOftenAndThenNotAtAll() {
+        XCTAssertEqual((0..<6).map { CloseShortcutRetry.delay(afterFailures: $0) }, [0.25, 0.5, 1, 2, 4, 8])
+        for count in [-1, 6, 7, .max, .min] { XCTAssertNil(CloseShortcutRetry.delay(afterFailures: count)) }
+    }
 }

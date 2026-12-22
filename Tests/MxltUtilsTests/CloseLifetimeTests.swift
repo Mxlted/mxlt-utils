@@ -23,7 +23,7 @@ final class CloseLifetimeTests: XCTestCase {
         for keepLatest in [false, true] {
             let queue = DispatchQueue(label: "test.candidates")
             let captured = OSAllocatedUnfairLock(initialState: [pid_t]())
-            let worker = CloseWorker(queue: queue, candidateCapture: { _, pid in
+            let worker = CloseWorker(queue: queue, watch: { _, _ in nil }, candidateCapture: { _, pid in
                 captured.withLock { $0.append(pid) }
                 return nil
             })
@@ -36,6 +36,31 @@ final class CloseLifetimeTests: XCTestCase {
             queue.resume()
             await flush(queue)
             XCTAssertEqual(captured.withLock { $0 }, keepLatest ? [24] : [])
+        }
+    }
+
+    /// The app may be slow to answer, and a click can already be waiting for the worker.
+    @MainActor
+    func testLookupThatGoesOutOfDateHalfwayAsksTheAppNothingMore() async {
+        for found in [false, true] {
+            let queue = DispatchQueue(label: "test.outdated")
+            let entered = DispatchSemaphore(value: 0), finish = DispatchSemaphore(value: 0)
+            let questions = OSAllocatedUnfairLock(initialState: 0)
+            let worker = CloseWorker(queue: queue, observe: { _, _, _ in questions.withLock { $0 += 1 }; return nil },
+                                     watch: { _, _ in questions.withLock { $0 += 1 }; return nil }, candidateCapture: { _, _ in
+                entered.signal()
+                _ = finish.wait(timeout: .now() + 2)
+                let window = AXUIElementCreateApplication(900_001)
+                return found ? .init(application: .current, appElement: window, window: window, initialWindows: [window],
+                                     buttonFrame: .zero, allowsApplicationHide: false, trigger: .keyboardShortcut) : nil
+            })
+            worker.cancelCandidate(generation: 1)
+            worker.prepareCandidate(targetPID: 900_002, generation: 1, onChange: { _ in }) { _ in XCTFail("Out of date") }
+            XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
+            worker.cancelCandidate(generation: 2)
+            finish.signal()
+            await flush(queue)
+            XCTAssertEqual(questions.withLock { $0 }, 0)
         }
     }
 

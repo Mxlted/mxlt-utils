@@ -4,7 +4,7 @@ What was actually run for each version, newest first. Results apply to the build
 
 ## Unreleased, after 0.5.2
 
-December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read-only measurements and two runs of a signed preview: 15 minutes hands off, then nine in use. Pausing during a scroll, access revoked while running and recovery from a real timeout have not been tried in the running app.
+December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read-only measurements and two runs of a signed preview: 15 minutes hands off, then nine in use. The ⌘W fix came after both and has not been in a signed copy yet. Pausing during a scroll, access revoked while running and recovery from a real timeout have not been tried in the running app.
 
 ### Idle input cost
 
@@ -55,14 +55,42 @@ The second tap was on for 8 of the 549 seconds, only during presses, and for 1.6
 
 The three failures:
 
-- **`command-last`: ⌘W doesn't quit an app that was only just opened.** Opened the normal way, the fixture stayed running in all 7 tries on the preview and all 4 on 0.5.2. The app comes to the front before its first window exists, so the monitor finds no window to remember and doesn't look again. Bringing Finder and then the fixture to the front first made ⌘W work in 3 of 3 tries on 0.5.2, while only waiting as long did not. Started as a plain process, as the fixture guide does, its window is usually there in time: 2 of 3 on each version. That is why earlier checks passed.
+- **`command-last`: ⌘W doesn't quit an app that was only just opened.** Opened the normal way, the fixture stayed running in all 7 tries on the preview and all 4 on 0.5.2. Bringing Finder and then the fixture to the front first made ⌘W work in 3 of 3 tries on 0.5.2, while only waiting as long did not. Started as a plain process, as the fixture guide does, it quit in 2 of 3 tries on each version. That is why earlier checks passed. Fixed since, as described next.
 - **`wheel`.** One posted wheel event arrived as 28, with the vertical direction reversed and none tagged by mxlt-utils, which doesn't subscribe to the wheel. Vorssaint does, so it is the likely cause. The case needs a run without it.
 - **`cancel-close`.** Another window of the fixture covers the sheet's Cancel button on this macOS, so the runner refuses to click. Earlier versions had the same result.
 
+### ⌘W in an app that was just opened
+
+⌘W needs a window that was seen before the key. A read-only probe of ten launches showed three ways to miss it:
+
+- **Too early.** All ten came to the front before macOS reported them as launched: nine by 55 to 130 ms, and one with a slow start by 1.1 seconds. Until then they can't be quit, so the monitor didn't look, and nothing made it look again. An app hidden with ⌘H has the same problem: it comes back while still marked as hidden.
+- **No window yet.** Some open it later, or show a dialog or a sheet first.
+- **No answer.** A busy app doesn't respond to Accessibility at all.
+
+A scratch test then ran the real coordinator, monitor, worker and observers against small test apps, with the old code and the new. It created no event tap and posted no input. It handed ⌘W to the monitor directly and closed the window through Accessibility, 0.3 to 1.3 seconds after the window appeared.
+
+| Case | Old | New | New: ready for ⌘W |
+| --- | --- | --- | --- |
+| Fixture, plain AppKit app, SwiftUI app | Kept running | Quit | 8 to 24 ms after the window |
+| Window 1.5 s late, launch 1 s slower | Kept running | Quit | 23 and 10 ms |
+| Dialog first | Kept running | Quit | 32 ms |
+| Sheet on the first window | Kept running | Quit | 127 ms after it closed |
+| Busy for 2 s after launching, twice | Kept running | Quit | 76 and 80 ms |
+| Hidden, then back | Kept running | Quit | 20 ms |
+| Minimized, then back | Kept running | Quit | At once |
+| Window closed without ⌘W, then a new one | Kept running | Quit | 7 ms |
+| mxlt-utils started during the launch | Kept running | Quit | 10 ms |
+| ⌘W before the first window, then again after it | Kept running twice | Kept running, then quit | 10 ms |
+| Another app in front during the launch, then back | Quit | Quit, and the other app stayed | 48 ms |
+| Killed while launching | No crash, no request | No crash, no request | |
+
+Each result is one run, on December 22. The new column is the final code.
+
 ### Tests
 
-- 294 unit tests pass in Debug and Release, now in Swift 6 language mode.
-- Twelve deliberate faults in the new code, one at a time in scratch copies, each failed at least one test.
+- 310 unit tests pass in Debug and Release, now in Swift 6 language mode.
+- 36 deliberate faults in the new code, 24 of them in the ⌘W fix, each failed at least one test when tried alone in a scratch copy.
+- The first version of the ⌘W fix crashed the test process. Combine lets go of an observed app before it removes the observer, and macOS crashes when a running application is released in that state. `ForegroundReadiness` now owns both, and a test checks the order.
 - A separate ad hoc copy with its own bundle ID started, showed Settings and ran for a few seconds without a crash, first with every feature off, then with all on but no access. It filtered no input and ejected nothing.
 - The first Swift 6 run stopped with signal 5: a closure written on the main actor ran on the Accessibility queue. Closures that cross queues are now marked `@Sendable`, and every other callback was checked to run on the main thread.
 

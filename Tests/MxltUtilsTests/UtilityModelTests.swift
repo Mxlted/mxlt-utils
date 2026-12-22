@@ -3,6 +3,7 @@ import Combine
 import ServiceManagement
 import MxltCore
 import XCTest
+import os
 @testable import MxltUtils
 
 @MainActor
@@ -54,14 +55,15 @@ private final class TestQuitService: QuitMonitoring {
 
 final class UtilityModelTests: XCTestCase {
     @MainActor
-    private func makeModel(_ service: TestScrollService, monitor: TestQuitService? = nil, trusted: @escaping () -> Bool = { true }) -> UtilityModel {
+    private func makeModel(_ service: TestScrollService, monitor: TestQuitService? = nil, trusted: @escaping () -> Bool = { true },
+                           foreground: AnyPublisher<NSRunningApplication?, Never>? = nil) -> UtilityModel {
         let suite = "MxltUtilsCoordinatorTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let quit = QuitModel(defaults: defaults, readAccessibility: trusted, readLoginStatus: { .notRegistered })
         let monitor = monitor ?? TestQuitService()
         monitor.model = quit
-        return UtilityModel(defaults: defaults, quit: quit, scrollService: service, quitMonitor: monitor)
+        return UtilityModel(defaults: defaults, quit: quit, scrollService: service, quitMonitor: monitor, foregroundChanges: foreground)
     }
 
     @MainActor
@@ -101,6 +103,109 @@ final class UtilityModelTests: XCTestCase {
         await settle()
         XCTAssertEqual(monitor.foregroundUpdates.count, 2)
         XCTAssertEqual(monitor.starts, 1)
+    }
+
+    /// An app that has come to the front before macOS reports it as launched, or as visible again.
+    private final class ArrivingApp: NSRunningApplication, @unchecked Sendable {
+        private let state: OSAllocatedUnfairLock<(launched: Bool, hidden: Bool)>
+        /// Says whether something still observed the app when it was released. A real one crashes.
+        var onRelease: @Sendable (Bool) -> Void = { _ in }
+        init(launched: Bool = false, hidden: Bool = false) { state = .init(initialState: (launched, hidden)) }
+        deinit { onRelease(observationInfo != nil) }
+        override var isFinishedLaunching: Bool { state.withLock { $0.launched } }
+        override var isHidden: Bool { state.withLock { $0.hidden } }
+        func finishLaunching() {
+            willChangeValue(for: \.isFinishedLaunching)
+            state.withLock { $0.launched = true }
+            didChangeValue(for: \.isFinishedLaunching)
+        }
+        func unhide() {
+            willChangeValue(for: \.isHidden)
+            state.withLock { $0.hidden = false }
+            didChangeValue(for: \.isHidden)
+        }
+    }
+
+    @MainActor
+    private func settle() async {
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    }
+
+    @MainActor
+    func testFrontAppIsReportedAgainOnceItIsReady() async {
+        let monitor = TestQuitService()
+        let events = PassthroughSubject<NSRunningApplication?, Never>()
+        let model = makeModel(TestScrollService(), monitor: monitor, foreground: events.eraseToAnyPublisher())
+        model.start()
+        defer { model.stop() }
+        model.quit.enabled = true
+        let arrivals: [(ArrivingApp, [@MainActor (ArrivingApp) -> Void])] = [
+            (ArrivingApp(), [{ $0.finishLaunching() }]),
+            (ArrivingApp(launched: true, hidden: true), [{ $0.unhide() }]),
+            (ArrivingApp(hidden: true), [{ $0.unhide() }, { $0.finishLaunching() }]),
+            (ArrivingApp(hidden: true), [{ $0.finishLaunching() }, { $0.unhide() }]),
+            (ArrivingApp(launched: true), []),
+        ]
+        for (app, steps) in arrivals {
+            monitor.foregroundUpdates = []
+            events.send(app)
+            await settle()
+            for step in steps {
+                XCTAssertEqual(monitor.foregroundUpdates, [app])
+                step(app)
+                await settle()
+            }
+            XCTAssertEqual(monitor.foregroundUpdates, steps.isEmpty ? [app] : [app, app])
+        }
+    }
+
+    @MainActor
+    func testAppThatLeftTheFrontIsNotReportedWhenItIsReady() async {
+        let monitor = TestQuitService()
+        let events = PassthroughSubject<NSRunningApplication?, Never>()
+        let model = makeModel(TestScrollService(), monitor: monitor, foreground: events.eraseToAnyPublisher())
+        model.start()
+        defer { model.stop() }
+        model.quit.enabled = true
+        let left = ArrivingApp(), overtaken = ArrivingApp()
+        events.send(left)
+        events.send(nil)
+        await settle()
+        monitor.foregroundUpdates = []
+        left.finishLaunching()
+        await settle()
+        XCTAssertTrue(monitor.foregroundUpdates.isEmpty)
+        events.send(overtaken)
+        await settle()
+        events.send(nil)
+        overtaken.finishLaunching() // Its report comes after the one about the next app.
+        await settle()
+        XCTAssertEqual(monitor.foregroundUpdates, [overtaken, nil])
+    }
+
+    @MainActor
+    func testAppIsNeverReleasedWhileItIsObserved() async {
+        let released = OSAllocatedUnfairLock(initialState: [Bool]())
+        let events = PassthroughSubject<NSRunningApplication?, Never>()
+        let endings: [@MainActor (UtilityModel) -> Void] = [
+            { _ in events.send(nil) }, { _ in events.send(ArrivingApp()) }, { $0.stop() },
+        ]
+        for end in endings {
+            released.withLock { $0 = [] }
+            let model = makeModel(TestScrollService(), foreground: events.eraseToAnyPublisher())
+            model.start()
+            do {
+                let app = ArrivingApp()
+                app.onRelease = { observed in released.withLock { $0.append(observed) } }
+                events.send(app)
+            }
+            await settle()
+            XCTAssertEqual(released.withLock { $0 }, [], "The app is in front and still launching")
+            end(model)
+            await settle()
+            XCTAssertEqual(released.withLock { $0 }, [false])
+            model.stop()
+        }
     }
 
     @MainActor

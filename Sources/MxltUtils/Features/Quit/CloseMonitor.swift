@@ -57,6 +57,7 @@ final class CloseMonitor: QuitMonitoring {
     private let terminate: (NSRunningApplication, Bool) -> Bool
     private let readPID: (NSRunningApplication) -> pid_t
     private let applicationForPID: (pid_t) -> NSRunningApplication?
+    private let frontmost: () -> NSRunningApplication?
     private let eligibility: ((NSRunningApplication) -> Bool)?
     private var eventMonitor: CFMachPort?
     private var eventSource: CFRunLoopSource?
@@ -105,10 +106,13 @@ final class CloseMonitor: QuitMonitoring {
     private var shortcutConfirmationStarted = false
     private var candidateGeneration: UInt64 = 0
     private var shortcutCandidate: (value: CloseWorker.Candidate, observedAt: TimeInterval)?
+    /// Set while the front app has no window ⌘W could close.
+    private var shortcutWatch: (any CloseObservation)?
 
     init(model: QuitModel, worker: CloseWorker? = nil, timing: InputTiming = InputTiming(),
          readPID: @escaping (NSRunningApplication) -> pid_t = { $0.processIdentifier },
          applicationForPID: @escaping (pid_t) -> NSRunningApplication? = { NSRunningApplication(processIdentifier: $0) },
+         frontmost: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication },
          eligibility: ((NSRunningApplication) -> Bool)? = nil,
          terminate: @escaping (NSRunningApplication, Bool) -> Bool = { app, force in
              force ? app.forceTerminate() : app.terminate()
@@ -118,6 +122,7 @@ final class CloseMonitor: QuitMonitoring {
         self.worker = worker ?? CloseWorker(now: timing.now)
         self.readPID = readPID
         self.applicationForPID = applicationForPID
+        self.frontmost = frontmost
         self.eligibility = eligibility
         self.terminate = terminate
     }
@@ -151,14 +156,14 @@ final class CloseMonitor: QuitMonitoring {
     func foregroundChanged(_ app: NSRunningApplication?) {
         // A queued notification cannot clear a newer observation or transfer
         // its authority to another app. The key handler checks identity again.
-        guard started, app == NSWorkspace.shared.frontmostApplication else { return }
+        guard started, app == frontmost() else { return }
         refreshShortcutCandidate(app)
     }
 
     func invalidateContext() {
         guard started else { return }
         invalidate(replenishShortcutCandidate: false)
-        refreshShortcutCandidate(NSWorkspace.shared.frontmostApplication)
+        refreshShortcutCandidate(frontmost())
     }
 
     func stop() {
@@ -226,7 +231,7 @@ final class CloseMonitor: QuitMonitoring {
             return event
         }
         model.setMonitoringState(.running)
-        refreshShortcutCandidate(NSWorkspace.shared.frontmostApplication)
+        refreshShortcutCandidate(frontmost())
     }
 
     private func resumeAfterTimeout() {
@@ -243,7 +248,7 @@ final class CloseMonitor: QuitMonitoring {
         CGEvent.tapEnable(tap: tap, enable: true)
         guard CGEvent.tapIsEnabled(tap: tap) else { monitoringFailed(); return }
         model.setMonitoringState(.running)
-        refreshShortcutCandidate(NSWorkspace.shared.frontmostApplication)
+        refreshShortcutCandidate(frontmost())
     }
 
     private func monitoringFailed() {
@@ -282,7 +287,7 @@ final class CloseMonitor: QuitMonitoring {
         DispatchQueue.main.async { [weak self] in
             guard let self, token == self.generation, self.shortcutCandidate == nil,
                   self.attempt == nil, self.started else { return }
-            self.refreshShortcutCandidate(NSWorkspace.shared.frontmostApplication)
+            self.refreshShortcutCandidate(self.frontmost())
         }
     }
 
@@ -323,27 +328,42 @@ final class CloseMonitor: QuitMonitoring {
         candidateGeneration &+= 1
         shortcutCandidate?.value.observation.stop()
         shortcutCandidate = nil
+        shortcutWatch?.stop()
+        shortcutWatch = nil
         worker.cancelCandidate(generation: candidateGeneration)
     }
 
-    private func refreshShortcutCandidate(_ app: NSRunningApplication?) {
+    /// Finds the window ⌘W would close, before anyone presses it. An app that was just opened
+    /// often has no window yet, so this ends in a window, a wait for one, or a later try.
+    private func refreshShortcutCandidate(_ app: NSRunningApplication?, failures: Int = 0) {
         clearShortcutCandidate()
         guard started, attempt == nil, model.additionalCloseMethods, let app, isEligible(app),
-              app == NSWorkspace.shared.frontmostApplication else { return }
+              app == frontmost() else { return }
         let token = candidateGeneration
         worker.prepareCandidate(targetPID: app.processIdentifier, generation: token, onChange: { [weak self] _ in
             guard let self, token == self.candidateGeneration else { return }
-            self.refreshShortcutCandidate(NSWorkspace.shared.frontmostApplication)
-        }) { [weak self] candidate in
-            guard let self, token == self.candidateGeneration else { return }
-            guard let candidate, self.isEligible(app), app == candidate.hit.application,
-                  NSWorkspace.shared.frontmostApplication == app else { return }
-            candidate.observation.start()
-            self.shortcutCandidate = (candidate, self.timing.now())
+            self.refreshShortcutCandidate(self.frontmost())
+        }) { [weak self] result in
+            guard let self, token == self.candidateGeneration, self.isEligible(app), self.frontmost() == app else { return }
+            switch result {
+            case .ready(let candidate):
+                guard app == candidate.hit.application else { return }
+                candidate.observation.start()
+                self.shortcutCandidate = (candidate, self.timing.now())
+            case .waiting(let watch):
+                watch.start()
+                self.shortcutWatch = watch
+            case .unavailable:
+                guard let delay = CloseShortcutRetry.delay(afterFailures: failures) else { return }
+                self.timing.schedule(delay) { [weak self] in
+                    guard let self, token == self.candidateGeneration else { return }
+                    self.refreshShortcutCandidate(self.frontmost(), failures: failures + 1)
+                }
+            }
         }
     }
 
-    private func handleKeyDown(_ event: CGEvent) {
+    func handleKeyDown(_ event: CGEvent) {
         guard model.additionalCloseMethods, event.flags.contains(.maskCommand) else { interruptPendingClose(); return }
         // Inspect text only for a Command chord; never retain or log keyboard contents.
         var length = 0
@@ -364,7 +384,7 @@ final class CloseMonitor: QuitMonitoring {
               candidate.hit.application.processIdentifier == candidate.processID,
               candidate.hit.application.bundleIdentifier == candidate.bundleIdentifier,
               let app = applicationForPID(identity.processID),
-              candidate.hit.application == app, app == NSWorkspace.shared.frontmostApplication,
+              candidate.hit.application == app, app == frontmost(),
               isEligible(app, checkTrust: false),
               var intent = CloseShortcutIntent(processID: identity.processID, startedAt: timestamp, observedAt: observedAt),
               intent.request(processID: identity.processID, at: timestamp), intent.isReady(at: timing.now()) else {

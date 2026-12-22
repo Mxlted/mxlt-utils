@@ -30,10 +30,23 @@ final class CloseWindowObservation: CloseObservation, @unchecked Sendable {
         set { relay.onWindowDestroyed = newValue }
     }
 
-    init?(hit: AccessibilityClient.Hit, watchFocus: Bool = false, onChange: @escaping @MainActor @Sendable (CloseCancellationReason) -> Void) {
+    convenience init?(hit: AccessibilityClient.Hit, watchFocus: Bool = false,
+                      onChange: @escaping @MainActor @Sendable (CloseCancellationReason) -> Void) {
+        self.init(hit.application.processIdentifier, app: hit.appElement, window: hit.window,
+                  watchFocus: watchFocus, onChange: onChange)
+    }
+
+    /// Reports the next window of an app that has none ⌘W could close.
+    convenience init?(waitingFor processID: pid_t,
+                      onChange: @escaping @MainActor @Sendable (CloseCancellationReason) -> Void) {
+        self.init(processID, app: AXUIElementCreateApplication(processID), window: nil, watchFocus: true, onChange: onChange)
+    }
+
+    private init?(_ processID: pid_t, app: AXUIElement, window: AXUIElement?, watchFocus: Bool,
+                  onChange: @escaping @MainActor @Sendable (CloseCancellationReason) -> Void) {
         relay = Relay(onChange)
         var result: AXObserver?
-        let error = AXObserverCreate(hit.application.processIdentifier, { _, _, notification, context in
+        let error = AXObserverCreate(processID, { _, _, notification, context in
             guard let context else { return }
             let relay = Unmanaged<Relay>.fromOpaque(context).takeUnretainedValue()
             if notification as String == kAXUIElementDestroyedNotification {
@@ -54,14 +67,15 @@ final class CloseWindowObservation: CloseObservation, @unchecked Sendable {
         guard error == .success, let result else { return nil }
         observer = result
         let context = Unmanaged.passUnretained(relay).toOpaque()
-        guard AXObserverAddNotification(observer, hit.appElement, kAXWindowCreatedNotification as CFString, context) == .success
+        guard AXObserverAddNotification(observer, app, kAXWindowCreatedNotification as CFString, context) == .success
         else { return nil }
         // Window creation support is mandatory. Sheet support varies; snapshots also detect sheets.
-        AXObserverAddNotification(observer, hit.appElement, kAXSheetCreatedNotification as CFString, context)
+        if window != nil { AXObserverAddNotification(observer, app, kAXSheetCreatedNotification as CFString, context) }
         if watchFocus {
-            guard AXObserverAddNotification(observer, hit.appElement, kAXFocusedWindowChangedNotification as CFString, context) == .success
+            guard AXObserverAddNotification(observer, app, kAXFocusedWindowChangedNotification as CFString, context) == .success
             else { return nil }
-            guard AXObserverAddNotification(observer, hit.window, kAXUIElementDestroyedNotification as CFString, context) == .success
+            guard let window else { return }
+            guard AXObserverAddNotification(observer, window, kAXUIElementDestroyedNotification as CFString, context) == .success
             else { return nil }
         }
     }

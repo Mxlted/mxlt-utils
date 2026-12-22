@@ -25,6 +25,8 @@ final class UtilityModel: ObservableObject {
     @Published private var suspension = SessionSuspension()
     private var permissionTimer: Timer?
     private var subscriptions: Set<AnyCancellable> = []
+    /// Set while the app in front is still launching or still hidden.
+    private var readiness: ForegroundReadiness?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var displayObserver: NSObjectProtocol?
     var sessionSuspended: Bool { suspension.isSuspended }
@@ -128,22 +130,27 @@ final class UtilityModel: ObservableObject {
             }
     }
 
+    /// Reports the app in front, and once more when it is ready if it isn't yet.
+    private func foregroundChanged(_ app: NSRunningApplication?) {
+        guard started else { return }
+        readiness = ForegroundReadiness(app) { [weak self] app in
+            guard self?.readiness?.app == app else { return } // Another app came to the front first.
+            self?.foregroundChanged(app)
+        }
+        let menu = MenuApplication(app)
+        if menuApplication != menu { menuApplication = menu }
+        if quit.monitorRunning && quit.additionalCloseMethods { quitMonitor.foregroundChanged(app) }
+    }
+
     func start() {
         guard !started else { return }
         started = true
-        menuApplication = MenuApplication(NSWorkspace.shared.frontmostApplication)
+        foregroundChanged(NSWorkspace.shared.frontmostApplication)
         // didActivate can run before frontmostApplication has changed. Share
         // the actual property updates with the menu and keep the exact process.
         foregroundChanges
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] app in
-                guard let self, self.started else { return }
-                let menu = MenuApplication(app)
-                if self.menuApplication != menu { self.menuApplication = menu }
-                if self.quit.monitorRunning && self.quit.additionalCloseMethods {
-                    self.quitMonitor.foregroundChanged(app)
-                }
-            }
+            .sink { [weak self] app in self?.foregroundChanged(app) }
             .store(in: &subscriptions)
         for changes in [quit.objectWillChange, scroll.objectWillChange, eject.objectWillChange, system.objectWillChange] {
             changes.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
@@ -364,6 +371,7 @@ final class UtilityModel: ObservableObject {
         scrollService.onMiddleClickMoved = nil
         updatePolling()
         subscriptions.removeAll()
+        readiness = nil
         menuApplication = nil
         workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         workspaceObservers.removeAll()

@@ -46,6 +46,7 @@ Each model owns its preference keys and exception list. Stored flags must be Boo
 A misread click or an expired attempt ends silently.
 
 - **⌘W** arrives after the window may already be gone, so the monitor keeps an observed candidate for the foreground app. If the window has vanished by the time the worker looks, its destruction notice is required. A later focus change can't supply a different target. The monitor follows `frontmostApplication` itself, because the activation notification can arrive while the previous app is still in front.
+- **Finding that candidate** can take a while, because an app often comes to the front before it is usable. `ForegroundReadiness` reports it again once macOS says it has launched and is no longer hidden. If it has no window ⌘W could close, `CloseWindowObservation` waits for the next one without polling. If it doesn't answer, the monitor asks again up to six times, doubling the wait from a quarter of a second to eight. None of this lets anything quit: ⌘W only acts on a window seen before the key.
 - **Tabs, ⌘W and Cancel** are always graceful and last-window only. Tabs need real native ancestry and an enabled close control.
 - **Force quit** needs the opt-in, Shift, and a red button captured before the release.
 - **Discord** hides on close. Only a verified red-button close of its sole visible window, with the hide observed in the same process, counts.

@@ -49,6 +49,15 @@ public struct CloseShortcutIntent: Sendable {
     }
 }
 
+/// How long to wait before asking an app for its window again. A new app can be too busy to answer.
+public enum CloseShortcutRetry {
+    /// Each wait is twice as long as the last. After about 16 seconds the app is left alone until
+    /// someone uses it again.
+    public static func delay(afterFailures count: Int) -> TimeInterval? {
+        (0..<6).contains(count) ? 0.25 * Double(1 << count) : nil
+    }
+}
+
 /// The integration maps input modifiers to these values. `.force` requires explicit opt-in.
 public enum CloseGestureModifiers: Equatable, Sendable {
     case normal

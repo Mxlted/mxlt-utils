@@ -822,8 +822,8 @@ final class AdditionalCloseCaptureTests: XCTestCase {
                                          targetPID: targetPID ?? pid, includingTabs: includingTabs)
         }
 
-        func captureShortcut() -> AccessibilityClient.CloseControl? {
-            client().captureShortcutWindow(eventTime: ProcessInfo.processInfo.systemUptime, targetPID: pid)
+        func captureShortcut() throws -> AccessibilityClient.CloseControl? {
+            try client().captureShortcutWindow(eventTime: ProcessInfo.processInfo.systemUptime, targetPID: pid)
         }
 
         func useMiddleTab(siblingHit: Bool = false) {
@@ -1134,17 +1134,31 @@ final class AdditionalCloseCaptureTests: XCTestCase {
 
     func testShortcutRequiresFocusedOwnedLiveUnblockedWindow() throws {
         let fixture = Fixture()
-        let control = try XCTUnwrap(fixture.captureShortcut())
+        let control = try XCTUnwrap(try fixture.captureShortcut())
         XCTAssertEqual(control.trigger, .keyboardShortcut)
         XCTAssertTrue(CFEqual(control.window, fixture.window))
         let mutations: [(Fixture) -> Void] = [
             { $0.empty = true }, { $0.focusedWindow = $0.webArea }, { $0.blocking = true },
-            { $0.minimized = true }, { $0.attributeError = .cannotComplete }
+            { $0.minimized = true }, { $0.attributeError = .invalidUIElement }
         ]
         for mutate in mutations {
             let invalid = Fixture()
             mutate(invalid)
-            XCTAssertNil(invalid.captureShortcut())
+            XCTAssertNil(try invalid.captureShortcut())
+        }
+    }
+
+    /// An app that is too busy to answer may well have a window, so it must be asked again.
+    func testBusyAppIsNotMistakenForOneWithoutAWindow() {
+        let busy = Fixture()
+        busy.attributeError = .cannotComplete
+        XCTAssertThrowsError(try busy.captureShortcut()) { XCTAssertTrue($0 is AccessibilityClient.NoAnswer) }
+
+        var clock = 0.0
+        let slow = AccessibilityClient(readAttribute: { _, _ in clock += 0.6; return (.success, [] as NSArray) },
+                                       uptime: { clock })
+        XCTAssertThrowsError(try slow.captureShortcutWindow(eventTime: 0, targetPID: 720_009)) {
+            XCTAssertTrue($0 is AccessibilityClient.NoAnswer)
         }
     }
 }

@@ -372,15 +372,19 @@ final class AccessibilityClient {
         return result
     }
 
-    func shortcutWindow(eventTime: TimeInterval, targetPID: pid_t) -> Hit? {
+    /// The app was too busy to answer in time. Its windows are unknown, not missing.
+    struct NoAnswer: Error {}
+
+    /// The front window, if ⌘W could close it.
+    func shortcutWindow(eventTime: TimeInterval, targetPID: pid_t) throws -> Hit? {
         guard let app = NSRunningApplication(processIdentifier: targetPID), isEligible(app),
-              let control = captureShortcutWindow(eventTime: eventTime, targetPID: targetPID) else { return nil }
+              let control = try captureShortcutWindow(eventTime: eventTime, targetPID: targetPID) else { return nil }
         return Hit(application: app, appElement: control.appElement, window: control.window,
                    initialWindows: control.initialWindows, buttonFrame: .zero,
                    allowsApplicationHide: false, trigger: .keyboardShortcut)
     }
 
-    func captureShortcutWindow(eventTime: TimeInterval, targetPID: pid_t) -> CloseControl? {
+    func captureShortcutWindow(eventTime: TimeInterval, targetPID: pid_t) throws -> CloseControl? {
         let now = uptime()
         deadline = now + 0.55
         guard targetPID > 1, eventTime.isFinite, eventTime >= 0, now >= eventTime, now - eventTime < 0.5 else { return nil }
@@ -399,6 +403,8 @@ final class AccessibilityClient {
             else { return nil }
             return CloseControl(appElement: app, window: window, initialWindows: initialWindows,
                                 buttonFrame: .zero, trigger: .keyboardShortcut)
+        } catch ReadError.unavailable(.cannotComplete), ReadError.exceededBudget {
+            throw NoAnswer()
         } catch { return nil }
     }
 
