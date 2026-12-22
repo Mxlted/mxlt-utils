@@ -4,7 +4,7 @@ What was actually run for each version, newest first. Results apply to the build
 
 ## Unreleased, after 0.5.2
 
-December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read-only measurements and a launch check. The new taps, timeout recovery and slower Finder checks have not run with real access yet.
+December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read-only measurements and 15 hands-off minutes of a signed preview. No press, scroll, automatic eject or timeout recovery has been tried in the running app yet.
 
 ### Idle input cost
 
@@ -15,7 +15,22 @@ December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read
 | Hands off, 27 s | 1.3 ms a second | 5.1 wakeups a second |
 | Pointer moving, 24 s | 44.9 ms a second | 488 moves a second, 89 µs each |
 
-An earlier run gave 107 µs a move. Quit on Close doesn't subscribe to pointer moves, so all of this came from the scrolling filter, which ignored every one of them. The next version stops subscribing to them while idle. Its cost still has to be measured the same way.
+An earlier run gave 107 µs a move. Quit on Close doesn't subscribe to pointer moves, so all of this came from the scrolling filter, which ignored every one of them. The next version stops subscribing to them while idle. Its cost for each move still has to be measured the same way.
+
+### Signed preview, hands off
+
+A Developer ID signed preview replaced the installed 0.5.2 for 15 minutes on December 22 and kept its Accessibility and Finder access. The Mac wasn't in use, so this shows idle behavior only. The system's tap list and CPU counters were read from outside the app. Each figure is an average over 6 to 12 seconds, except wakeups for 0.5.2, which cover 40.
+
+| Each second | 0.5.2 | Preview |
+| --- | --- | --- |
+| App CPU, nothing mounted | 0.8 ms | 0.3 ms |
+| App wakeups, nothing mounted | 7.1 | 1.8 |
+| App CPU, installer mounted, no window | 3.9 ms | 0.8 ms |
+| Finder CPU at the same time | 13.2 ms | 4.1 ms |
+
+- Finder used 2 to 4 ms with nothing mounted, so most of the cost of the checks is gone until a window shows an installer. A window opened 14 seconds after mounting was noticed and brought back two checks a second: 3.1 ms for the app and 14.2 ms for Finder.
+- The tap for keys, clicks and pointer moves stayed off the whole time.
+- When the display went to sleep, the preview removed every tap and used no measurable CPU for ten minutes.
 
 ### Tests
 
