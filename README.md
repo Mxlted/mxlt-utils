@@ -72,7 +72,7 @@ mxlt-utils uses Accessibility to check which windows are open and respond to the
 
 Open [Package.swift](Package.swift) in Xcode 16.4 or later. The app uses SwiftUI and AppKit with no third-party runtime dependencies.
 
-Run tests with `swift test`. [`./scripts/build.sh`](scripts/build.sh) creates an ad hoc build at `build/mxlt-utils.app`.
+Run the checks with [`./scripts/check.sh`](scripts/check.sh). [`./scripts/build.sh`](scripts/build.sh) creates an ad hoc build at `build/mxlt-utils.app`.
 
 [Development](docs/DEVELOPMENT.md) · [Architecture](docs/ARCHITECTURE.md) · [Testing & compatibility](docs/TESTING.md) · [Contributing](CONTRIBUTING.md)
 

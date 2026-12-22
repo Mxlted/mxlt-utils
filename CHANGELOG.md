@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Middle scrolling no longer sits between you and your pointer, keys and other clicks while you aren't using it. It reads them only while you hold the wheel, so it uses far less energy as you move the mouse.
+- Quit on Close and middle scrolling recover by themselves each time macOS briefly suspends monitoring, not just the first time. Repeated interruptions still stop monitoring and ask you to retry.
+- Auto-eject installers checks Finder less often while no installer window is open, and keeps working if a system disk tool stops responding.
+
 ## 0.5.2
 
 - Enable **Auto-eject installers** in General or the menu bar to eject a read-only installer DMG after closing its last Finder window or tab. Busy disks stay mounted.

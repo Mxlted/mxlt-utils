@@ -1,55 +1,89 @@
 # Architecture
 
-The Swift package has three production targets. `CallQuitsCore` contains close eligibility, event identity and confirmation policy retained from CallQuits. `MxltCore` contains deterministic scroll, installer ejection, suspension and Settings placement decisions. `MxltUtils` owns the SwiftUI and AppKit interface, preferences and native adapters.
+Three production targets:
+
+- `CallQuitsCore` holds the close policy retained from CallQuits: eligibility, event identity and confirmation.
+- `MxltCore` holds every other decision that can be tested without macOS: the scroll gesture, installer close detection, session suspension and window placement.
+- `MxltUtils` is the app: interface, preferences and the native code that watches input, reads Accessibility and talks to Finder.
+
+`UtilityModel` sits in the middle. It compares what the user wants (switches, pause, exceptions) with what is possible (permission, an active session) and starts or stops each feature to match. The features don't know about each other. Where they must cooperate over a middle click, the coordinator passes a receipt between them.
+
+```text
+QuitModel ─┐                       ┌─ CloseMonitor ── CloseWorker ── AccessibilityClient
+ScrollModel ┼─ UtilityModel ───────┼─ MiddleScrollService ── MiddleScrollTarget
+AutoEjectModel ┘   │               └─ InstallerMonitor ── FinderWindows, InstallerDisk
+                SystemModel (access, login item, Activity)
+```
+
+The package builds in Swift 6 language mode. UI and models live on the main actor. Accessibility reads, window checks, the permission watchdog and disk work each have their own serial queue.
 
 ## State and recovery
 
-`UtilityModel` coordinates all feature switches, persistent pause, separate sleep, display sleep and session suspension reasons, and Space or screen changes. It reconciles desired and actual monitoring state. The half-second trust timer runs in common run-loop modes while an input feature needs Accessibility access and the session is active. The last resume reads fresh trust. Pause and session loss stop active work. Ordinary disable can leave a temporary release drain. Trust loss and shutdown detach immediately.
+- **Suspension.** Pause is saved. System sleep, display sleep and an inactive session are tracked separately, so one ending doesn't cancel another. The last one to end reads permission again before anything starts.
+- **Permission.** While an input feature is on and the session is active, a timer reads Accessibility trust: twice a second when access or a retry is needed, every two seconds when everything runs. Reading status never asks for a grant and never registers a login item.
+- **Stopping.** Turning scrolling off may leave its taps briefly to consume a held button's release. Lost trust and quitting detach at once.
+- **Retrying.** **Check again** refreshes access. **Retry monitoring** also restarts the features that failed, leaving healthy ones alone. After a tap timeout both input features recover once by themselves, and again only if the previous timeout was over a minute earlier.
+- **Activity.** `SystemModel` keeps up to 80 entries in memory. Nothing is written to disk.
 
-`SystemModel` owns shared access, login status and up to 80 in-memory Activity entries. `Shared/SystemServices.swift` performs native permission and login operations. Refreshing status never requests a grant or registers a login item. **Check again** refreshes access. **Retry monitoring** checks access and restarts failed features only. The menu and Settings show the same per-feature state. The actions for a named foreground app use one snapshot, with its bundle ID shown for ambiguous names.
+Each model owns its preference keys and exception list. Stored flags must be Boolean. A missing list gets the defaults, an intentionally empty list stays empty. A damaged list pauses only its own feature until the user reviews it: the loader keeps the valid rows, and accepting them backs up the original under the same key plus `.beforeRecovery`. Changing a policy cancels pending work without rebuilding a healthy monitor.
 
-`QuitModel` and `ScrollModel` retain their own keys and independent exception lists. Stored flags require Boolean values. Absent lists use the original defaults and intentionally empty lists stay empty. Damaged data pauses only the affected feature until explicit review. The loader recovers valid rows by case-insensitive bundle ID. Accepting the reviewed list backs up the original value under the key with a `.beforeRecovery` suffix. A policy edit cancels pending intent without rebuilding a healthy monitor. Motion changes take effect on the next press.
+## Settings window
 
-`AppDelegate` retains one Settings window. `SettingsPlacement` uses the saved frame, visible work area and public display number as a hint, with the original AppKit autosave coordinates as fallback. Reopening checks placement again and constrains the frame after layout changes. It stores no screen names or serial numbers.
+`AppDelegate` keeps one window. The toolbar and ⌘1 to ⌘4 pick the pane, and the status bar links to whichever one needs attention. `SettingsPlacement` restores the saved frame from the visible work area and the display's public number, falling back to the coordinates AppKit saved before. It runs again on reopening and after layout, because hosting SwiftUI resets the minimum size and AppKit's own restore moved the window on stacked displays. No screen names or serial numbers are stored.
 
-The Settings toolbar and ⌘1–4 select the same four panes. The status bar links to the relevant pane for access, monitoring failures and exception review. The **Try scrolling** popover feeds a primary-button drag or a short example into its own `ScrollGesture`. Only the pattern inside the popover moves. The preview needs no Accessibility grant, starts no monitoring and posts no input.
+**Try scrolling** feeds a left-button drag or a canned example into its own `ScrollGesture`. It needs no permission, starts no monitoring and posts no input.
 
 ## Quit on Close
 
-The passive `CloseMonitor` owns one attempt and its release deadline on the main actor. A new press invalidates prior work. The serial `CloseWorker` owns raw AX hits. Its locked mailbox invalidates obsolete work immediately and keeps only the latest queued shortcut lookup. `CloseWindowObservation` registers on that queue and delivers notifications through a main-run-loop source. Completion stops the source, clears callbacks and releases attempt state. Misses and expired ordinary clicks finish silently.
+`CloseMonitor` listens without filtering and owns one attempt at a time on the main actor. A new press discards the previous attempt. `CloseWorker` makes the Accessibility calls on a serial queue. A locked mailbox drops obsolete work at once and keeps only the latest shortcut lookup.
 
-Only a matching original recipient, control and release can authorize confirmation. Every AX window list must contain unique identities. The adapter compares identities with `CFEqual` and passes sets of original indices into `CloseSession`. Confirmation requires stable membership even in any-window mode. An already-missing ⌘W target needs a destruction notification from its pre-key observer. A later focus change cannot supply a new target. Tabs, ⌘W and verified standalone Cancel stay graceful and last-window only. Force requires opt-in, Shift and a red-button capture completed by release. The monitor rechecks process identity, protection, visibility, access and freshness immediately before termination.
+1. **Press.** Read the recipient and window stamped on the event, check that the app is eligible, and ask the worker what is under the pointer.
+2. **Release.** The same recipient, window, control and position must match within the time limits.
+3. **Observe.** `CloseWindowObservation` watches for new windows and sheets while the close settles.
+4. **Confirm.** `CloseSession` compares window lists until the closed window is gone and the rest are stable. Every list needs unique identities, compared with `CFEqual`. Membership must stay stable even when quitting after any window.
+5. **Quit.** Process identity, protection, visibility, access and freshness are checked once more, then the app is asked once.
 
-The menu and shortcut monitor observe changes to the foreground application together. An activation notification can arrive while the previous app is still in front. The monitor verifies the foreground process before preparing a ⌘W target and again on key down. When classifying a click, the dialog check stops at the window so it can still resolve an adjacent native tab control.
+A misread click or an expired attempt ends silently.
 
-## Shared middle button
+- **⌘W** arrives after the window may already be gone, so the monitor keeps an observed candidate for the foreground app. If the window has vanished by the time the worker looks, its destruction notice is required. A later focus change can't supply a different target. The monitor follows `frontmostApplication` itself, because the activation notification can arrive while the previous app is still in front.
+- **Tabs, ⌘W and Cancel** are always graceful and last-window only. Tabs need real native ancestry and an enabled close control.
+- **Force quit** needs the opt-in, Shift, and a red button captured before the release.
+- **Discord** hides on close. Only a verified red-button close of its sole visible window, with the hide observed in the same process, counts.
 
-The `MiddleScrollService` filtering tap cancels prior quit intent on original auxiliary input before any bypass. An eligible press pins the stamped window geometry immediately. Full coverage validation and posting run outside the callback. `MiddleScrollTarget` separates process checks on main from immutable window evidence on the worker. Only the live `MiddleScrollIndicator` surface can be ignored among this app’s windows.
+### Cancel in a standalone dialog
 
-When the passive monitor and additional methods are active, the filter forwards the original middle down and holds a receipt for that attempt. Movement beyond four points cancels tab intent independently of the scroll dead zone. A released short click owns its original pair, target, generation, expiry and optional receipt. Only posting both tagged halves under the permission gate finishes that receipt with the original up. Every failure completes it without an up. Old completions cannot touch a newer press. Both taps ignore tagged events. When scrolling is off or excluded, the passive monitor sees the original sequence. Real tab ancestry, a close control and stable final disappearance are still required.
+An app that opens straight to a file picker has one window and no document. Clicking Cancel there can quit it, under the same confirmation rules. The dialog must be the app's only window, without a document or sheet, and must actually disappear.
 
-## Standalone dialogs
+Ordinary dialogs qualify through the official `AXCancelButton` of a sole `AXDialog`. System Open panels need a second path. Input goes to Apple's Open and Save Panel service while WindowServer assigns the window to the host app, and the window reports itself as `AXStandardWindow` with the identifier `open-panel` and a `CancelButton` inside its `AXSplitGroup`. That path requires all of it: the exact system service bundle and executable, the host's ownership of the stamped window, the same service process at release, and the observed layout. Conflicting optional attributes reject it. Save panels and other hosted dialogs never qualify.
 
-The user-facing quit feature is named **Quit on Close**; target names, attribution, and preference keys are retained. A normal left click can also capture the official `AXCancelButton` of the recipient’s sole standalone `AXDialog` window. Complete `AXWindows` membership binds remotely hosted controls to that recipient. Verified system-hosted Open panels also have a compatibility path for the startup chooser observed in TextEdit, Preview, and QuickTime Player: `AXStandardWindow` with identifier `open-panel`, and an enabled `CancelButton` directly under its `AXSplitGroup`. This chooser returns no value for the button’s `AXWindow` and the window’s `AXCancelButton`. Prior native system-service/host-window identity proof, matching native window/button PIDs, reciprocal parent/child membership, and the existing sole-window/no-document/no-sheet checks are required. If either optional window/Cancel attribute exists, conflicting identity is rejected. These identifiers describe the inspected layout, not a public API guarantee for every macOS version. Document-bearing windows, sheets, additional windows, missing metadata, and nonofficial buttons are rejected. The clicked modal dialog may remain during confirmation, but quit still requires its actual disappearance followed by stable empty snapshots. This path never inherits any-window or force-quit behavior. No generic windowless-app watcher is introduced. Ordinary wheel and trackpad events never enter the scrolling tap. See [scroll design](SCROLL-DESIGN.md) for target and event decisions.
+Only this verified path may retry, up to twice, when Accessibility reports `cannotComplete` during dismissal. Each retry throws away the elapsed confirmation time. The identifiers describe layouts that were inspected, not an Apple guarantee.
 
-The system-hosted chooser sends native input to AppKit's Open and Save Panel service while WindowServer assigns the stamped window to TextEdit. A separate identity adapter admits this candidate only when the host bundle, exact system service bundle/executable, service PID and window owner agree; release must retain the same service PID and stamped window. The worker carries the native proof into capture and still requires the complete observed `open-panel` / `CancelButton` structure. A service-hosted Save panel or arbitrary official dialog cannot fall back to this compatibility path. Other directly routed official dialogs retain their existing support; no app-name allowlist or windowless-app polling is added. Ordinary mismatched recipients remain rejected. During confirmation, only cancellation carrying that verified hosted-panel proof can retry up to two `AXError.cannotComplete` reads. The recovery helper discards elapsed confirmation on every accepted retry, keeping the original deadline, observed-disappearance history and active window/sheet observers. Fresh reliable matching snapshots must then span a complete confirmation interval. Other errors and exhausted retries cancel normally.
+## The shared middle button
 
-## Filtering permission
+A middle press can mean a scroll, a click, or closing the last tab. [Middle scrolling](SCROLLING.md) decides, and Quit on Close hears about it:
 
-The filtering tap owns `InputTapPermissionWatchdog`, which checks trust and fresh filtering capability on a separate serial queue every 250 ms while the tap exists, including idle and cleanup-only periods. `InputTapPermissionProbe` checks a keyboard-only filtering mask because deleting an enabled Accessibility row can leave trust true. The probe is immediately disabled/invalidated without a run-loop source. Failed capability detaches the existing Mach port before asking the main thread to clear gesture/UI state. Callbacks fail open after watchdog invalidation. Timeout recovery uses that same queue for a fresh check, then verifies the original watcher identity and enabled state before re-enabling. Re-enable and posting operations serialize with detachment; an invalidated watchdog cannot resume or affect a replacement. Startup/retry also requires fresh capability, and Settings reports unavailable input access even when the trust flag is stale. Permission loss and app termination bypass the ordinary button-release drain entirely. Generated event sources explicitly permit mouse, keyboard and system events with a zero suppression interval. Polling intervals are requested cadences, not measured or guaranteed revocation-response latency.
+- Any other-button press cancels a pending quit first, even if scrolling then ignores it.
+- When additional close methods are on, the original down is forwarded and returns a receipt. The original up follows only after both halves of the replayed click were posted. Every failure settles the receipt without an up.
+- An old receipt can't touch a newer press.
+- When scrolling is off or the app is excluded, the listener sees the original events itself.
 
 ## Auto-eject installers
 
-`AutoEjectModel` owns the independent `eject.enabled` preference. Only an explicit enable or **Allow Finder access** can request [Automation permission](https://developer.apple.com/documentation/coreservices/3025784-aedeterminepermissiontoautomatet). The feature uses no input tap or Accessibility grant. Pausing, disabling, suspending or stopping the app cancels the worker and discards all close evidence.
+`AutoEjectModel` owns the switch. Only turning it on or choosing **Allow Finder access** can show the [Automation prompt](https://developer.apple.com/documentation/coreservices/3025784-aedeterminepermissiontoautomatet). It uses no input tap and no Accessibility.
 
-`InstallerMonitor` scans at startup and on volume or Finder changes. It filters the system's `hdiutil info -plist` inventory to the current user's read-only DMGs with one mounted volume in `/Volumes` and a top-level app, pkg or mpkg. Disk Arbitration verifies a read-only ejectable disk image at the same path and BSD device. The I/O Registry media ID distinguishes successive attachments, even when the name and device are reused.
+`InstallerMonitor` is an actor on its own serial queue, because `hdiutil`, `diskutil` and Apple events all block. Both tools are stopped if they exceed their time limit.
 
-Only while a candidate is mounted, read-only Apple events ask Finder for window IDs and disk URLs twice a second. The ID order must agree before and after reading the URLs. A failed sample gets one fresh read, then invalidates prior evidence. `InstallerEjection` requires an observed open window or tab, disappearance of its ID and a second of stable absence. Changing the same window's target cancels the attempt. A Finder restart also clears the evidence.
-
-The worker waits for apps running from the volume and, for packages, macOS Installer. It rechecks the mount, Finder, running apps and media identity before requesting a normal `diskutil eject`. If macOS refuses, it records a generic Activity entry and needs a new close to try again. Disk and window names are never logged.
+1. **Find.** At startup and on volume or Finder changes, list the user's attached images. Keep read-only DMGs with a single volume in `/Volumes` and an app or package at the top level. Disk Arbitration confirms the device, and the I/O Registry ID tells two attachments with the same name apart.
+2. **Watch.** Ask Finder for window IDs, disk URLs, and IDs again. The two ID lists must match. One failed read is retried, a second discards the evidence. Polling runs twice a second while a window shows an installer or a close is being confirmed. Otherwise it slows step by step to every 2.5 seconds, until a window or a new scan speeds it up. Without an installer there is no polling.
+3. **Decide.** `InstallerEjection` needs an open window or tab whose ID disappears and stays gone for a second. Navigating away keeps the ID, so it doesn't count. A Finder restart clears the evidence.
+4. **Eject.** Wait for apps running from the volume and for Installer. Recheck the mount, Finder, running apps and media, then run a normal `diskutil eject`. If macOS refuses, Activity says so and only another close tries again.
 
 ## Adding a feature
 
-Add a small settings model and a native service with explicit, idempotent start/stop/cancel. Put deterministic decisions in `MxltCore` only when they need independent testing. Give the feature a settings section and menu switch, then add its lifecycle to `UtilityModel`. Reuse permission/login helpers where applicable. Test cleanup, permission loss, and interaction with existing features.
+1. Add a small settings model and a native service with explicit start, stop and cancel that are safe to repeat.
+2. Put decisions in `MxltCore` when they deserve tests of their own.
+3. Give it a settings section and a menu switch, off by default.
+4. Connect its lifecycle in `UtilityModel`, and reuse the permission and login helpers.
+5. Test cleanup, lost permission and interaction with the existing features.
 
-Public API references: [CGEvent](https://developer.apple.com/documentation/coregraphics/cgevent), [Accessibility](https://developer.apple.com/documentation/applicationservices/axuielement), and [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice). SMAppService keeps launch-at-login tied to the installed app identity without a bundled helper or user launch-agent edits.
+Apple references: [CGEvent](https://developer.apple.com/documentation/coregraphics/cgevent), [Accessibility](https://developer.apple.com/documentation/applicationservices/axuielement), [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice). SMAppService ties launch at login to the installed app without a helper or launch agent.
