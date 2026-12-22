@@ -20,7 +20,7 @@ func point(_ dictionary: [String: Any]) -> CGPoint { CGPoint(x: number(dictionar
 func pause(_ seconds: Double) { RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds)) }
 let statePath = argument("--state-path") ?? ""
 let scenario = argument("--case") ?? ""
-let supported = ["click", "passthrough-click", "wheel", "scroll", "fast-scroll", "nested-scroll", "escape", "quit", "cancel-close", "replacement", "remaining-window", "tab-remains", "command-remains", "pin-target", "pause-held", "disable-held", "toggle-cycles",
+let supported = ["click", "passthrough-click", "wheel", "scroll", "fast-scroll", "nested-scroll", "escape", "quit", "cancel-close", "cancel-close-escape", "replacement", "remaining-window", "tab-remains", "command-remains", "pin-target", "pause-held", "disable-held", "toggle-cycles",
                  "tab-last", "command-last", "middle-tab-last", "middle-tab-remains", "middle-tab-window",
                  "shift-bypass", "fast-click", "stale-replay", "covered-target", "moved-target", "rapid-cancel"]
 var restorationErrors: [String] = []
@@ -562,8 +562,8 @@ func run() throws -> [String: Any] {
     case "quit":
         try click(control("redClose"))
         try verifyExit()
-    case "cancel-close":
-        try require(target["dirty"] as? Bool == true, "cancel-close needs a fixture launched with --dirty")
+    case "cancel-close", "cancel-close-escape":
+        try require(target["dirty"] as? Bool == true, "\(scenario) needs a fixture launched with --dirty")
         try click(control("redClose"))
         try waitFor("Expected the native save sheet") { try currentWindow()["sheet"] as? Bool == true }
         guard let buttons = try currentWindow()["sheetButtons"] as? [String: [String: Any]], let cancel = buttons["Cancel"] else {
@@ -571,7 +571,9 @@ func run() throws -> [String: Any] {
         }
         guard let sheetID = CGWindowID(exactly: number(try currentWindow(), "sheetID")),
               sheetID != 0, sheetID != windowID else { throw CheckFailure(description: "Missing distinct attached sheet identity") }
-        try click(point(cancel), sheetID: sheetID); pause(3.4)
+        if scenario == "cancel-close-escape" { pause(0.6); try pressFixtureEscape() }
+        else { try click(point(cancel), sheetID: sheetID) }
+        pause(3.4)
         let canceled = try currentWindow()
         try require(!app.isTerminated && canceled["dirty"] as? Bool == true && canceled["sheet"] as? Bool == false,
                     "Cancel did not dismiss the sheet and preserve the dirty window")

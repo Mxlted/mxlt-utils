@@ -41,12 +41,13 @@ The state file atomically records at most 80 lifecycle messages, window IDs, fix
 | `disable-held` | none | Disabling middle scrolling stops an active gesture without leaking a button half or replaying a canceled click. |
 | `toggle-cycles` | none | Three disable/enable cycles alternate native passthrough and tagged replay while Quit on Close retains its setting. |
 | `quit` | none | Final red-button close causes a graceful quit, witnessed by the fixture. |
-| `cancel-close` | `--dirty` | Canceling the native save sheet keeps the window alive beyond the close-attempt deadline. |
+| `cancel-close` | `--dirty` | Canceling the native save sheet keeps the window alive beyond the close-attempt deadline. On macOS 27 another window of the fixture covers the sheet, so the runner refuses the click. |
+| `cancel-close-escape` | `--dirty` | The same, with Escape instead of the mouse. |
 | `replacement` | `--replace` | A replacement window prevents a quit request. |
 | `remaining-window` | `--windows=2` | Closing one window preserves the other. Add `--minimize-first` for a minimized survivor. |
 | `tab-remains` | `--tabs=2` | Clicking a native tab Close button leaves the remaining tab/window open. |
 | `command-remains` | `--tabs=2` | Command-W leaves the remaining tab/window open. |
-| `tab-last`, `command-last` | none | The last tab closes once via the requested control or ⌘W and the fixture requests one graceful quit. |
+| `tab-last`, `command-last` | none | The last tab closes once via the requested control or ⌘W and the fixture requests one graceful quit. Run `command-last` on a fixture opened with `open -n` as well: its window then appears after it comes to the front. |
 | `middle-tab-last`, `middle-tab-remains`, `middle-tab-window` | none, `--tabs=2`, `--windows=2` respectively | A real fixture tab action occurs once. Only closing the last window permits a quit. |
 | `shift-bypass` | none | Shift + middle button reaches the tab untagged and leaves it open. |
 | `fast-click` | none | A 5 ms hold delivers one tagged pair and a view action. |

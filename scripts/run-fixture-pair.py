@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURE_ID = "com.mxlted.mxlt-utils.fixture"
 PAIRS = {
     "cancel-close": ("quit", ["--dirty"]),
+    "cancel-close-escape": ("quit", ["--dirty"]),
     "replacement": ("quit", ["--replace"]),
     "remaining-window": ("quit", ["--windows=2"]),
     "minimized-window": ("quit", ["--windows=2", "--minimize-first"]),
