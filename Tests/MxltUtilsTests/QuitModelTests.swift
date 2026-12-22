@@ -12,7 +12,7 @@ final class QuitModelTests: XCTestCase {
     ) -> QuitModel {
         let suite = "MxltUtilsTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let model = QuitModel(defaults: defaults, readAccessibility: readAccessibility, readLoginStatus: readLoginStatus)
         model.enabled = true
         return model
@@ -211,12 +211,17 @@ final class QuitModelTests: XCTestCase {
 
     func testTimeoutRecoveryIsBoundedAndRespectsDisabledOrUntrustedState() {
         var recovery = TapRecovery()
-        XCTAssertFalse(recovery.shouldRetry(enabled: false, trusted: true), "intentional pause")
-        XCTAssertFalse(recovery.shouldRetry(enabled: true, trusted: false), "permission revoked")
-        XCTAssertTrue(recovery.shouldRetry(enabled: true, trusted: true), "first timeout")
-        XCTAssertFalse(recovery.shouldRetry(enabled: true, trusted: true), "repeated timeout")
+        XCTAssertFalse(recovery.shouldRetry(enabled: false, trusted: true, now: 100), "intentional pause")
+        XCTAssertFalse(recovery.shouldRetry(enabled: true, trusted: false, now: 100), "permission revoked")
+        XCTAssertFalse(recovery.shouldRetry(enabled: true, trusted: true, now: .nan), "unusable clock")
+        XCTAssertTrue(recovery.shouldRetry(enabled: true, trusted: true, now: 100), "first timeout")
+        XCTAssertFalse(recovery.shouldRetry(enabled: true, trusted: true, now: 100), "immediate repeat")
+        XCTAssertFalse(recovery.shouldRetry(enabled: true, trusted: true, now: 159.9), "repeat within a minute")
+        XCTAssertFalse(recovery.shouldRetry(enabled: true, trusted: true, now: 40), "clock went backwards")
+        XCTAssertTrue(recovery.shouldRetry(enabled: true, trusted: true, now: 160), "an isolated stall later on")
+        XCTAssertFalse(recovery.shouldRetry(enabled: true, trusted: true, now: 200), "each recovery starts a new minute")
         recovery = TapRecovery()
-        XCTAssertTrue(recovery.shouldRetry(enabled: true, trusted: true), "a new tap resets recovery")
+        XCTAssertTrue(recovery.shouldRetry(enabled: true, trusted: true, now: 200), "a new tap resets recovery")
     }
 
     func testSecondaryAndAuxiliaryPressesSubscribeAndCancelBeforeNewIntent() {

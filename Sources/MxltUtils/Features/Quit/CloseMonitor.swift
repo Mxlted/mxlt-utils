@@ -5,17 +5,6 @@ import ApplicationServices
 import CallQuitsCore
 #endif
 
-/// A timeout gets one automatic recovery attempt per tap. Further failures require user action.
-struct TapRecovery {
-    private var attempted = false
-
-    mutating func shouldRetry(enabled: Bool, trusted: Bool) -> Bool {
-        guard enabled, trusted, !attempted else { return false }
-        attempted = true
-        return true
-    }
-}
-
 /// Keep cancellation routing and subscription in sync. Secondary and auxiliary mouse presses
 /// supersede a pending close just like typing. Only button 2 can begin native tab proof.
 enum CloseMonitorInput {
@@ -246,7 +235,8 @@ final class CloseMonitor: QuitMonitoring {
         model.system.refreshPermission()
         guard model.effectiveEnabled, model.system.accessibilityGranted else { return }
         guard let tap = eventMonitor,
-              tapRecovery.shouldRetry(enabled: model.effectiveEnabled, trusted: model.system.accessibilityGranted) else {
+              tapRecovery.shouldRetry(enabled: model.effectiveEnabled, trusted: model.system.accessibilityGranted,
+                                      now: timing.now()) else {
             monitoringFailed()
             return
         }

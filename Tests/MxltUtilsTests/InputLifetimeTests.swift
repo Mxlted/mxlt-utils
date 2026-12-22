@@ -69,8 +69,28 @@ final class InputLifetimeTests: XCTestCase {
         service.stopImmediately()
     }
 
+    /// Stands in for the native taps and records what the service asks of them.
+    @MainActor
+    private final class Input: MiddleScrollInput {
+        var isOn = true
+        var works = true
+        var changes: [Bool] = []
+        var resumes = 0
+        var held: Bool { changes.last ?? false }
+        func setHeld(_ held: Bool) -> Bool {
+            changes.append(held)
+            return works
+        }
+        func resume() -> Bool {
+            resumes += 1
+            isOn = works
+            return works
+        }
+    }
+
     @MainActor
     private final class Scenario {
+        let input = Input()
         let queue = DispatchQueue(label: "test.replay")
         let gate = InputTapPermissionWatchdog(readPermission: { true }, detach: {}, onRevoked: {})
         let clock = OSAllocatedUnfairLock(initialState: 10.0)
@@ -79,8 +99,7 @@ final class InputLifetimeTests: XCTestCase {
         var held = true
         var trusted = true
         var alive = true
-        var creationFails = false
-        var expireDuringCreation = false
+        let creation = OSAllocatedUnfairLock(initialState: (fails: false, expires: false))
         var timers: [@MainActor () -> Void] = []
         var completions: [UInt64] = []
         var successes: [UInt64] = []
@@ -93,7 +112,7 @@ final class InputLifetimeTests: XCTestCase {
         func service() -> MiddleScrollService {
             let timing = InputTiming(now: { [clock] in clock.withLock { $0 } },
                                      schedule: { _, action in self.timers.append(action) })
-            let service = MiddleScrollService(gate: gate, eligible: [999_998], worker: queue,
+            let service = MiddleScrollService(gate: gate, eligible: [999_998], input: input, worker: queue,
                 timing: timing, trusted: { self.trusted }, buttonDown: { self.held },
                 readWindow: { sequence in self.pins += 1; return InputLifetimeTests.pin(sequence) },
                 resolve: { [checks, valid] sequence, pin, _, _ in
@@ -103,9 +122,10 @@ final class InputLifetimeTests: XCTestCase {
                             checks.withLock { $0 += 1 }
                             return valid.withLock { $0 }
                         })
-                }, makeEvent: { original, template, pid, id, anchor in
-                    if self.creationFails && original.type == .otherMouseUp { return nil }
-                    if self.expireDuringCreation { self.clock.withLock { $0 = 11 } }
+                }, makeEvent: { [creation, clock] original, template, pid, id, anchor in
+                    let plan = creation.withLock { $0 }
+                    if plan.fails && original.type == .otherMouseUp { return nil }
+                    if plan.expires { clock.withLock { $0 = 11 } }
                     return MiddleScrollEventRouting.replayEvent(original, template: template, processID: pid,
                                                                 windowID: id, anchor: anchor)
                 }, post: { event, pid in
@@ -155,9 +175,11 @@ final class InputLifetimeTests: XCTestCase {
             case "covered": state.valid.withLock { $0 = false }
             case "revoked": state.gate.invalidate()
             case "disabled": service.stop()
-            case "tapLoss": _ = service.handle(.tapDisabledByUserInput, event: event(.otherMouseUp))
-            case "creation": state.creationFails = true
-            case "late": state.expireDuringCreation = true
+            case "tapLoss":
+                state.input.isOn = false
+                _ = service.handle(.tapDisabledByUserInput, event: event(.otherMouseUp))
+            case "creation": state.creation.withLock { $0.fails = true }
+            case "late": state.creation.withLock { $0.expires = true }
             case "key": _ = service.handle(.keyDown, event: CGEvent(source: nil)!)
             case "flags": _ = service.handle(.flagsChanged, event: CGEvent(source: nil)!)
             case "movement": _ = service.handle(.mouseMoved, event: event(.mouseMoved, x: 80))
@@ -348,6 +370,140 @@ final class InputLifetimeTests: XCTestCase {
         XCTAssertEqual(state.checks.withLock { $0 }, 3)
         XCTAssertEqual(state.completions, [1])
         XCTAssertTrue(state.successes.isEmpty)
+    }
+
+    @MainActor
+    func testKeysMovesAndOtherClicksAreFilteredOnlyWhileAPressNeedsThem() async {
+        XCTAssertEqual(MiddleScrollTaps.buttonTypes, [.otherMouseDown, .otherMouseUp, .otherMouseDragged])
+        XCTAssertEqual(MiddleScrollTaps.heldTypes, [.mouseMoved, .keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown])
+        let state = Scenario()
+        let service = state.service()
+        // Presses that stay native never widen the filter.
+        let shifted = event(.otherMouseDown, time: 9.98)
+        shifted.flags = .maskShift
+        let excluded = event(.otherMouseDown, time: 9.98)
+        excluded.setIntegerValueField(.eventTargetUnixProcessID, value: 999_997)
+        let fourth = event(.otherMouseDown, time: 9.98)
+        fourth.setIntegerValueField(.mouseEventButtonNumber, value: 3)
+        for press in [shifted, excluded, fourth] { XCTAssertFalse(service.handle(.otherMouseDown, event: press)) }
+        await flush()
+        XCTAssertEqual(state.input.changes, [])
+
+        let began = service.onMiddleClickBegan
+        service.onMiddleClickBegan = { event, pin in
+            XCTAssertEqual(state.input.changes, [true], "Escape is covered before the press is held back")
+            return began?(event, pin)
+        }
+        XCTAssertTrue(service.handle(.otherMouseDown, event: event(.otherMouseDown, time: 9.98)))
+        XCTAssertTrue(service.handle(.otherMouseDragged, event: event(.otherMouseDragged, time: 9.99, x: 300)))
+        await flush()
+        XCTAssertEqual(state.input.changes, [true])
+        XCTAssertTrue(service.handle(.otherMouseUp, event: event(.otherMouseUp, time: 10, x: 300)))
+        XCTAssertEqual(state.input.changes, [true], "Never switched off inside the callback")
+        await flush()
+        XCTAssertEqual(state.input.changes, [true, false])
+        service.stopImmediately()
+    }
+
+    @MainActor
+    func testFilterStaysWideThroughPendingClicksAndCanceledPresses() async {
+        let state = Scenario()
+        let service = state.service()
+        state.queue.suspend()
+        click(service)
+        await flush()
+        XCTAssertTrue(service.hasPendingReplay)
+        XCTAssertTrue(state.input.held, "A key can still cancel the queued click")
+        click(service) // Settles the first click, and must not narrow the filter for the second.
+        await flush()
+        XCTAssertEqual(state.input.changes, [true])
+        state.queue.resume()
+        await flush(state.queue)
+        await flush()
+        XCTAssertFalse(service.hasPendingReplay)
+        XCTAssertEqual(state.successes, [2])
+        XCTAssertEqual(state.input.changes, [true, false])
+
+        XCTAssertTrue(service.handle(.otherMouseDown, event: event(.otherMouseDown, time: 9.98)))
+        let escape = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)!
+        XCTAssertTrue(service.handle(.keyDown, event: escape))
+        XCTAssertFalse(service.handle(.keyDown, event: escape), "Only the first Escape belongs to the gesture")
+        await flush()
+        XCTAssertEqual(state.completions, [1, 2, 3])
+        XCTAssertTrue(state.input.held, "The canceled press still has its release to consume")
+        XCTAssertTrue(service.handle(.otherMouseUp, event: event(.otherMouseUp, time: 10)))
+        await flush()
+        XCTAssertEqual(state.input.changes, [true, false, true, false])
+        XCTAssertEqual(state.successes, [2])
+        service.stopImmediately()
+    }
+
+    @MainActor
+    func testPressStaysNativeWhenTheFilterCannotWiden() async {
+        let state = Scenario()
+        let service = state.service()
+        var failures = 0
+        service.onFailure = { failures += 1 }
+        state.input.works = false
+        XCTAssertFalse(service.handle(.otherMouseDown, event: event(.otherMouseDown, time: 9.98)))
+        XCTAssertFalse(service.handle(.otherMouseUp, event: event(.otherMouseUp, time: 10)))
+        await flush()
+        XCTAssertEqual(failures, 1)
+        XCTAssertEqual(state.presses, 0)
+        XCTAssertFalse(service.hasTap)
+
+        // Access lost while the press is being checked: the watchdog reports it, once.
+        let gate = InputTapPermissionWatchdog(readPermission: { false }, detach: {}, onRevoked: {})
+        let input = Input()
+        let revoked = MiddleScrollService(gate: gate, eligible: [999_998], input: input, readWindow: { sequence in
+            gate.checkPermission()
+            return Self.pin(sequence)
+        }, post: { _, _ in XCTFail() })
+        revoked.onMiddleClickBegan = { _, _ in XCTFail(); return nil }
+        revoked.onFailure = { XCTFail() }
+        XCTAssertFalse(revoked.handle(.otherMouseDown, event: event(.otherMouseDown)))
+        XCTAssertEqual(input.changes, [])
+        revoked.stopImmediately()
+    }
+
+    @MainActor
+    func testTapNoticesCountOnlyWhenATapIsOffAndRecoveryReplenishes() async {
+        let state = Scenario()
+        let service = state.service()
+        var failures = 0
+        var recovering: [Bool] = []
+        service.onFailure = { failures += 1 }
+        service.onRecovery = { recovering.append($0) }
+        XCTAssertTrue(service.handle(.otherMouseDown, event: event(.otherMouseDown, time: 9.98)))
+        // Late notices about our own switching leave the gesture alone.
+        for notice in [CGEventType.tapDisabledByUserInput, .tapDisabledByTimeout] {
+            XCTAssertFalse(service.handle(notice, event: CGEvent(source: nil)!))
+        }
+        XCTAssertEqual(state.completions, [])
+        XCTAssertTrue(service.handle(.otherMouseUp, event: event(.otherMouseUp, time: 10)))
+        await flush()
+        await flush(state.queue)
+        XCTAssertEqual(state.successes, [1])
+        XCTAssertEqual(state.input.resumes, 0)
+
+        for attempt in 1...2 {
+            state.input.isOn = false
+            // One stall can switch off both taps, and each of them sends its own notice.
+            for notice in [CGEventType.tapDisabledByTimeout, .tapDisabledByTimeout, .tapDisabledByUserInput] {
+                XCTAssertFalse(service.handle(notice, event: CGEvent(source: nil)!))
+            }
+            for _ in 0..<200 where state.input.resumes < attempt { try? await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertEqual(state.input.resumes, attempt)
+            XCTAssertTrue(service.hasTap)
+            state.clock.withLock { $0 += 61 }
+        }
+        XCTAssertEqual(recovering, [true, false, true, false])
+        XCTAssertEqual(failures, 0)
+        state.clock.withLock { $0 -= 60 }
+        state.input.isOn = false
+        XCTAssertFalse(service.handle(.tapDisabledByTimeout, event: CGEvent(source: nil)!))
+        XCTAssertEqual(failures, 1, "Two timeouts within a minute stop the feature")
+        XCTAssertFalse(service.hasTap)
     }
 
     @MainActor

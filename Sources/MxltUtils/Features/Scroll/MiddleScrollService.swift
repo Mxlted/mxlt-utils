@@ -12,14 +12,13 @@ class MiddleScrollService {
     var onMiddleClickFinished: ((UInt64, CGEvent?) -> Void)?
     var onMiddleClickMoved: ((UInt64, CGPoint) -> Void)?
     var onRecovery: ((Bool) -> Void)?
-    private var tapID: UUID?
     var onFailure: (() -> Void)?
     private var filterDenied = false
     var inputAccessUnavailable: Bool { filterDenied }
 
-    private var tap: CFMachPort?
+    private var input: (any MiddleScrollInput)?
+    private var holdingInput = false
     private var permissionWatchdog: InputTapPermissionWatchdog?
-    private var source: CFRunLoopSource?
     private var timer: Timer?
     private var displayLink: CADisplayLink?
     private var lastDisplayCheck: TimeInterval?
@@ -58,9 +57,10 @@ class MiddleScrollService {
     private var buttonDown: () -> Bool = { CGEventSource.buttonState(.combinedSessionState, button: .center) }
     private var readWindow: (MiddleScrollSequence) -> MiddleScrollWindowSnapshot? = { $0.pinWindow() }
     private var resolve: @MainActor (MiddleScrollSequence, MiddleScrollWindowSnapshot, NSRunningApplication?, Set<String>) -> MiddleScrollTarget? = MiddleScrollTarget.resolve
-    private var makeEvent = MiddleScrollEventRouting.replayEvent
+    private var makeEvent: (CGEvent, CGEvent, pid_t, CGWindowID, ScrollPoint) -> CGEvent? = MiddleScrollEventRouting.replayEvent
     private var automaticFrames = true
-    private var retryUsed = false
+    private var recovery = TapRecovery()
+    private var recovering = false
     private var gesture = ScrollGesture()
     private var sequence: MiddleScrollSequence?
     private var middleClickToken: UInt64?
@@ -102,56 +102,45 @@ class MiddleScrollService {
             return false
         }
         filterDenied = false
-        if let tap, permissionWatchdog?.allowsInput == true, CGEvent.tapIsEnabled(tap: tap) {
+        if let input, permissionWatchdog?.allowsInput == true, input.isOn {
             installObservers()
             return true
         }
-        removeTap()
-        retryUsed = false
-        let types: [CGEventType] = [.otherMouseDown, .otherMouseUp, .otherMouseDragged, .mouseMoved,
-                                    .keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown]
-        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-        tap = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .headInsertEventTap,
-                               options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, context in
+        removeTaps()
+        recovery = TapRecovery()
+        let taps = MiddleScrollTaps(callback: { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             let service = Unmanaged<MiddleScrollService>.fromOpaque(context).takeUnretainedValue()
             let consume = MainActor.assumeIsolated {
                 let watchdog = service.permissionWatchdog
-                // Normal drain completion removes the tap while consuming its paired up.
+                // Normal drain completion removes the taps while consuming the paired up.
                 // Revocation instead fails open, including when it races this callback.
                 return service.handle(type, event: event) && watchdog?.wasRevoked == false
             }
             return consume ? nil : Unmanaged.passUnretained(event)
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque())
-        if let tap {
-            let id = UUID()
-            tapID = id
-            let watchdog = InputTapPermissionWatchdog(readPermission: { InputTapPermissionProbe.check() }, detach: {
-                CGEvent.tapEnable(tap: tap, enable: false)
-                CFMachPortInvalidate(tap)
-            }, onRevoked: { [weak self] in
-                DispatchQueue.main.async {
-                    guard let self, self.tapID == id, self.permissionWatchdog?.wasRevoked == true else { return }
-                    self.permissionLost()
-                }
-            })
-            permissionWatchdog = watchdog
-            source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-            if let source {
-                CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-                watchdog.performIfAllowed {
-                    CGEvent.tapEnable(tap: tap, enable: true)
-                    return CGEvent.tapIsEnabled(tap: tap)
-                }
-            }
-            watchdog.start()
+        }, context: Unmanaged.passUnretained(self).toOpaque())
+        guard let taps else {
+            stopImmediately()
+            return false
         }
-        guard let tap, source != nil, permissionWatchdog?.allowsInput == true, CGEvent.tapIsEnabled(tap: tap) else {
+        let watchdog = InputTapPermissionWatchdog(readPermission: { InputTapPermissionProbe.check() },
+                                                  detach: taps.close, onRevoked: { [weak self] in
+            DispatchQueue.main.async {
+                // A watchdog that was replaced meanwhile has nothing left to report.
+                guard let self, self.permissionWatchdog?.wasRevoked == true else { return }
+                self.permissionLost()
+            }
+        })
+        input = taps
+        permissionWatchdog = watchdog
+        let resumed = watchdog.performIfAllowed { taps.resume() }
+        watchdog.start()
+        guard resumed, watchdog.allowsInput else {
             stopImmediately()
             return false
         }
         installObservers()
-        debugLog("tap ready")
+        debugLog("taps ready")
         return true
     }
 
@@ -164,28 +153,28 @@ class MiddleScrollService {
     }
 
     func stop() {
-        guard trusted(), permissionWatchdog?.allowsInput != false, tap.map({ CGEvent.tapIsEnabled(tap: $0) }) != false else {
+        guard trusted(), permissionWatchdog?.allowsInput != false, input?.isOn != false else {
             stopImmediately()
             return
         }
         enabled = false
         cancel(reason: "stop")
         removeObservers()
-        // If down was suppressed, consume its matching up before releasing the tap.
+        // If down was suppressed, consume its matching up before releasing the taps.
         // No synthetic down has been sent, so permission loss cannot leave a held synthetic button.
-        removeTapIfIdle()
+        removeTapsIfIdle()
     }
 
     /// Revocation and process shutdown must never wait for another input event.
     func stopImmediately() {
         enabled = false
-        removeTap()
+        removeTaps()
         finishSequence()
         removeObservers()
     }
 
     private func permissionLost() {
-        let wasActive = tap != nil || enabled || sequence != nil
+        let wasActive = input != nil || enabled || sequence != nil
         filterDenied = true
         stopImmediately()
         if wasActive { onFailure?() }
@@ -193,18 +182,18 @@ class MiddleScrollService {
 
     /// Schedule one recovery attempt without querying permission in the input callback.
     private func recoverAfterTimeout() -> Bool {
-        guard enabled, !retryUsed, tap != nil, let watchdog = permissionWatchdog else { return false }
-        retryUsed = true
+        guard input != nil, let watchdog = permissionWatchdog,
+              recovery.shouldRetry(enabled: enabled, trusted: true, now: timing.now()) else { return false }
+        recovering = true
         onRecovery?(true)
-        // Only the permission result crosses queues. Read the native port on
-        // main after checking that the originating watchdog is still installed.
+        // Only the permission result crosses queues. Use the taps on main after
+        // checking that the originating watchdog is still installed.
         let resume: @MainActor @Sendable (Bool) -> Void = { [weak self] allowed in
-            guard let self, self.enabled, self.permissionWatchdog === watchdog, let tap = self.tap else { return }
+            guard let self, self.permissionWatchdog === watchdog else { return }
+            self.recovering = false
+            guard self.enabled, let input = self.input else { return }
             guard allowed else { self.permissionLost(); return }
-            let resumed = watchdog.performIfAllowed {
-                CGEvent.tapEnable(tap: tap, enable: true)
-                return CGEvent.tapIsEnabled(tap: tap)
-            }
+            let resumed = watchdog.performIfAllowed { input.resume() }
             guard !resumed else { self.onRecovery?(false); return }
             if watchdog.wasRevoked {
                 self.permissionLost()
@@ -246,7 +235,7 @@ class MiddleScrollService {
     init() {}
 
     /// In-memory event source with a supplied permission gate, no event tap installed.
-    init(gate: InputTapPermissionWatchdog, eligible: Set<pid_t>,
+    init(gate: InputTapPermissionWatchdog, eligible: Set<pid_t>, input: (any MiddleScrollInput)? = nil,
          worker: DispatchQueue = DispatchQueue(label: "test.scroll"),
          timing: InputTiming = InputTiming(), trusted: @escaping () -> Bool = { true },
          buttonDown: @escaping () -> Bool = { true },
@@ -262,6 +251,7 @@ class MiddleScrollService {
         self.resolve = resolve
         self.makeEvent = makeEvent
         automaticFrames = false
+        self.input = input
         permissionWatchdog = gate
         eligibleProcesses = eligible
         enabled = true
@@ -275,6 +265,10 @@ class MiddleScrollService {
         // Any callback already queued after revocation must pass input through.
         guard permissionWatchdog?.allowsInput == true else { return false }
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            // Switching our own tap off can send this notice too, even after the next press turned
+            // it on again. Believe the state of the taps, not the notice.
+            // One stall can also switch off both taps. The recovery it started covers them both.
+            if recovering || input?.isOn == true { return false }
             cancel(reason: "tap disabled")
             if type == .tapDisabledByTimeout, recoverAfterTimeout() { return false }
             stopImmediately()
@@ -329,6 +323,8 @@ class MiddleScrollService {
             guard let snapshot = readWindow(sequence) else { return false }
             guard gesture.begin(at: sequence.anchor, timestamp: sequence.timestamp, settings: readSettings())
             else { debugLog("down bypass: invalid gesture"); return false }
+            // Escape and other cancelling input must be covered before this press is held back.
+            guard holdInput() else { return false }
             debugLog("down captured")
 #if DEBUG
             debugEmissionReported = false
@@ -378,7 +374,7 @@ class MiddleScrollService {
                 replay = pending
                 scheduleReplay(pending.generation)
             } else if let receipt { onMiddleClickFinished?(receipt, nil) }
-            removeTapIfIdle()
+            inputFinished()
             return true
         }
         return false
@@ -499,7 +495,7 @@ class MiddleScrollService {
         guard target.applicationIsValid else { cancel(reason: "target app invalid"); return }
         let requestedAt = timing.now()
         let indicator = indicatorVisible ? self.indicator?.evidence : nil
-        let work = DispatchWorkItem { [weak self] in
+        let work = DispatchWorkItem { @Sendable [weak self] in
             let valid = target.windowIsValid(indicator)
             DispatchQueue.main.async {
                 guard let self, token == self.generation else { return }
@@ -574,7 +570,7 @@ class MiddleScrollService {
               target.applicationIsValid else { completeReplay(token); return }
         let released = pending.releasedAt
         let now = timing.now
-        let work = DispatchWorkItem { [weak self] in
+        let work = DispatchWorkItem { @Sendable [weak self] in
             let valid = (0...0.25).contains(now() - released) && target.windowIsValid(nil)
             DispatchQueue.main.async {
                 self?.completeReplay(token, validated: valid ? target : nil)
@@ -597,6 +593,7 @@ class MiddleScrollService {
         var posted = false
         defer {
             if let receipt = pending.receipt { onMiddleClickFinished?(receipt, posted ? pending.release : nil) }
+            inputFinished()
         }
         guard let target, enabled, token == generation, pending.fresh(at: timing.now()),
               target.applicationIsValid else { return }
@@ -631,24 +628,47 @@ class MiddleScrollService {
         gesture.reset()
         hideIndicator()
         stopTimer()
-        removeTapIfIdle()
+        inputFinished()
     }
 
-    private func removeTapIfIdle() { if !enabled && sequence == nil { removeTap() } }
-    private func removeTap() {
-        // Disable/invalidate before removing the run-loop source, releasing the
-        // system input path even if UI cleanup is delayed.
-        if let permissionWatchdog {
-            permissionWatchdog.invalidate()
-        } else if let tap, CFMachPortIsValid(tap) {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            CFMachPortInvalidate(tap)
+    /// Subscribe to the input that can cancel a gesture. Without it the press stays native.
+    private func holdInput() -> Bool {
+        guard !holdingInput else { return true }
+        guard let gate = permissionWatchdog, gate.performIfAllowed({ input?.setHeld(true) ?? true }) else {
+            debugLog("down bypass: held input unavailable")
+            // The watchdog reports a revoked permission itself.
+            if permissionWatchdog?.wasRevoked != true {
+                stopImmediately()
+                onFailure?()
+            }
+            return false
         }
-        tapID = nil
+        holdingInput = true
+        gate.watch(closely: true)
+        return true
+    }
+
+    /// Wait for the next turn of the main queue. macOS may still expect an answer from the tap
+    /// that is running now, and a second press can arrive before the first one is settled.
+    private func inputFinished() {
+        removeTapsIfIdle()
+        guard holdingInput, sequence == nil, replay == nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.holdingInput, self.sequence == nil, self.replay == nil else { return }
+            self.holdingInput = false
+            self.permissionWatchdog?.performIfAllowed { self.input?.setHeld(false) ?? true }
+            self.permissionWatchdog?.watch(closely: false)
+        }
+    }
+
+    private func removeTapsIfIdle() { if !enabled && sequence == nil { removeTaps() } }
+    private func removeTaps() {
+        // Closes the native ports before anything else, so input flows even if UI cleanup is slow.
+        permissionWatchdog?.invalidate()
         permissionWatchdog = nil
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        source = nil
-        tap = nil
+        input = nil
+        holdingInput = false
+        recovering = false
     }
 
     private func refreshEligibleProcesses() {

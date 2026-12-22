@@ -5,23 +5,23 @@ import os
 
 final class InputTapPermissionWatchdogTests: XCTestCase {
     func testDeletedAccessibilityRowOverridesStaleTrustAndRequiresFreshWatcher() {
-        var canFilter = true
-        var actions: [String] = []
-        let readPermission = {
-            InputTapPermissionProbe.check(readTrust: { true }, verifyFiltering: { canFilter })
+        let canFilter = OSAllocatedUnfairLock(initialState: true)
+        let actions = OSAllocatedUnfairLock(initialState: [String]())
+        let readPermission = { @Sendable in
+            InputTapPermissionProbe.check(readTrust: { true }, verifyFiltering: { canFilter.withLock { $0 } })
         }
         let watchdog = InputTapPermissionWatchdog(readPermission: readPermission,
-                                                  detach: { actions.append("detach") },
-                                                  onRevoked: { actions.append("notify") })
+                                                  detach: { actions.withLock { $0.append("detach") } },
+                                                  onRevoked: { actions.withLock { $0.append("notify") } })
         watchdog.checkPermission()
         XCTAssertTrue(watchdog.allowsInput)
         // Deleting the enabled row can leave AX trust true while creation is denied.
-        canFilter = false
+        canFilter.withLock { $0 = false }
         watchdog.checkPermission()
         XCTAssertFalse(watchdog.allowsInput)
         XCTAssertTrue(watchdog.wasRevoked)
-        XCTAssertEqual(actions, ["detach", "notify"])
-        canFilter = true
+        XCTAssertEqual(actions.withLock { $0 }, ["detach", "notify"])
+        canFilter.withLock { $0 = true }
         watchdog.checkPermission()
         XCTAssertFalse(watchdog.performIfAllowed { XCTFail("No old gesture or tap may resume"); return true })
         let replacement = InputTapPermissionWatchdog(readPermission: readPermission, detach: {}, onRevoked: {})
@@ -75,30 +75,30 @@ final class InputTapPermissionWatchdogTests: XCTestCase {
     }
 
     func testRevocationDetachesBeforeNotificationAndCannotResumeOnRegrant() {
-        var granted = true
-        var actions: [String] = []
-        let watchdog = InputTapPermissionWatchdog(readPermission: { granted },
-                                                  detach: { actions.append("detach") },
-                                                  onRevoked: { actions.append("notify") })
+        let granted = OSAllocatedUnfairLock(initialState: true)
+        let actions = OSAllocatedUnfairLock(initialState: [String]())
+        let watchdog = InputTapPermissionWatchdog(readPermission: { granted.withLock { $0 } },
+                                                  detach: { actions.withLock { $0.append("detach") } },
+                                                  onRevoked: { actions.withLock { $0.append("notify") } })
         watchdog.checkPermission()
         XCTAssertTrue(watchdog.allowsInput)
-        XCTAssertTrue(actions.isEmpty)
-        granted = false
+        XCTAssertTrue(actions.withLock { $0.isEmpty })
+        granted.withLock { $0 = false }
         watchdog.checkPermission()
         XCTAssertFalse(watchdog.allowsInput)
         XCTAssertTrue(watchdog.wasRevoked, "In-flight callbacks must pass input through after revocation")
-        XCTAssertEqual(actions, ["detach", "notify"])
-        granted = true
+        XCTAssertEqual(actions.withLock { $0 }, ["detach", "notify"])
+        granted.withLock { $0 = true }
         watchdog.checkPermission()
         XCTAssertFalse(watchdog.performIfAllowed { XCTFail("Revoked tap must not be re-enabled or post events"); return true })
         watchdog.invalidate()
-        XCTAssertEqual(actions, ["detach", "notify"], "No duplicate cleanup or failure notification")
+        XCTAssertEqual(actions.withLock { $0 }, ["detach", "notify"], "No duplicate cleanup or failure notification")
     }
 
     func testExplicitStopDoesNotReportPermissionFailure() {
-        var detachCount = 0
+        let detachCount = OSAllocatedUnfairLock(initialState: 0)
         let watchdog = InputTapPermissionWatchdog(readPermission: { false },
-                                                  detach: { detachCount += 1 },
+                                                  detach: { detachCount.withLock { $0 += 1 } },
                                                   onRevoked: { XCTFail("Explicit stop is not a failure") })
         XCTAssertTrue(watchdog.invalidate())
         XCTAssertFalse(watchdog.invalidate())
@@ -106,7 +106,7 @@ final class InputTapPermissionWatchdogTests: XCTestCase {
         watchdog.start()
         XCTAssertFalse(watchdog.allowsInput)
         XCTAssertFalse(watchdog.wasRevoked, "Normal cleanup may still consume the matching captured release")
-        XCTAssertEqual(detachCount, 1)
+        XCTAssertEqual(detachCount.withLock { $0 }, 1)
     }
 
     @MainActor
@@ -123,6 +123,21 @@ final class InputTapPermissionWatchdogTests: XCTestCase {
         // Deliberately do not service the main run loop. No real tap or input is used.
         XCTAssertEqual(detached.wait(timeout: .now() + 2), .success)
         XCTAssertFalse(watchdog.allowsInput)
+    }
+
+    func testAccessIsCheckedMoreOftenWhileKeysAndClicksAreFiltered() {
+        let checked = DispatchSemaphore(value: 0)
+        let watchdog = InputTapPermissionWatchdog(readPermission: { checked.signal(); return true },
+                                                  detach: {}, onRevoked: {})
+        watchdog.start()
+        XCTAssertEqual(checked.wait(timeout: .now() + 2), .success)
+        watchdog.watch(closely: true)
+        // At the idle pace, four more checks would take over three seconds.
+        let deadline = DispatchTime.now() + 2
+        for _ in 0..<4 { XCTAssertEqual(checked.wait(timeout: deadline), .success) }
+        watchdog.invalidate()
+        watchdog.watch(closely: false)
+        XCTAssertFalse(watchdog.allowsInput, "Changing the pace cannot revive a stopped watcher")
     }
 
     func testSlowPermissionResultCannotAffectReplacementWatchdog() {
@@ -146,12 +161,12 @@ final class InputTapPermissionWatchdogTests: XCTestCase {
     }
 
     func testDroppingWatchdogDetachesItsTap() {
-        var detachCount = 0
+        let detachCount = OSAllocatedUnfairLock(initialState: 0)
         var watchdog: InputTapPermissionWatchdog? = InputTapPermissionWatchdog(
-            readPermission: { true }, detach: { detachCount += 1 }, onRevoked: {})
+            readPermission: { true }, detach: { detachCount.withLock { $0 += 1 } }, onRevoked: {})
         XCTAssertNotNil(watchdog)
         watchdog = nil
-        XCTAssertEqual(detachCount, 1)
+        XCTAssertEqual(detachCount.withLock { $0 }, 1)
     }
 
     func testWatchdogDetachmentWaitsForPostingPairAndRejectsLaterWork() {
@@ -160,18 +175,18 @@ final class InputTapPermissionWatchdogTests: XCTestCase {
         let permissionRead = DispatchSemaphore(value: 0)
         let completed = DispatchGroup()
         // Gate closure waits for posting before detaching; read after both jobs finish.
-        var events: [String] = []
+        let events = OSAllocatedUnfairLock(initialState: [String]())
         let watchdog = InputTapPermissionWatchdog(readPermission: {
             permissionRead.signal()
             return false
-        }, detach: { events.append("detached") }, onRevoked: {})
+        }, detach: { events.withLock { $0.append("detached") } }, onRevoked: {})
         completed.enter()
         DispatchQueue.global().async {
             watchdog.performIfAllowed {
-                events.append("down")
+                events.withLock { $0.append("down") }
                 downSent.signal()
                 _ = finishPair.wait(timeout: .now() + 2)
-                events.append("up")
+                events.withLock { $0.append("up") }
                 return true
             }
             completed.leave()
@@ -183,7 +198,7 @@ final class InputTapPermissionWatchdogTests: XCTestCase {
         finishPair.signal()
         XCTAssertEqual(completed.wait(timeout: .now() + 2), .success)
         XCTAssertEqual(permissionRead.wait(timeout: .now() + 2), .success)
-        XCTAssertEqual(events, ["down", "up", "detached"])
+        XCTAssertEqual(events.withLock { $0 }, ["down", "up", "detached"])
         XCTAssertFalse(watchdog.performIfAllowed { XCTFail("No late replay after detach"); return true })
     }
 }
