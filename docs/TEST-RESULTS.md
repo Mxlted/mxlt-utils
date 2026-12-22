@@ -4,7 +4,7 @@ What was actually run for each version, newest first. Results apply to the build
 
 ## Unreleased, after 0.5.2
 
-December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read-only measurements and two runs of a signed preview: 15 minutes hands off, then nine in use. The ⌘W fix came after both and has not been in a signed copy yet. Pausing during a scroll, access revoked while running and recovery from a real timeout have not been tried in the running app.
+December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read-only measurements and four runs of signed previews: 15 minutes hands off, nine in use, then two for the ⌘W fixes with real keys. Pausing during a scroll, access revoked while running and recovery from a real timeout have not been tried in the running app.
 
 ### Idle input cost
 
@@ -84,11 +84,37 @@ A scratch test then ran the real coordinator, monitor, worker and observers agai
 | Another app in front during the launch, then back | Quit | Quit, and the other app stayed | 48 ms |
 | Killed while launching | No crash, no request | No crash, no request | |
 
-Each result is one run, on December 22. The new column is the final code.
+Each result is one run, on December 22, with the code of that day's first fix. Real keys then showed that it wasn't enough.
+
+### ⌘W with real keys
+
+The fix then ran in a signed copy, with real key events sent from a terminal to the fixture and to the same small test apps. Some presses were still missed, with nothing in Activity, even three seconds after a window had opened.
+
+After ⌘W the worker read the window list and then the focused window, while the app was closing that window. A separate probe made the same two reads after a real key. Starting 1 ms after the key, the window closed between them in 3 of 10 tries: still listed, no longer focused, so the attempt was dropped. Starting at once it was 1 of 30, and from 2 ms on 0 of 38, because the window was already gone. macOS reported the window as destroyed in all 54 tries that checked, 13 to 64 ms after the key. The worker now reads focus first.
+
+| Real ⌘W on the last window | 0.5.2 | First fix | Both fixes |
+| --- | --- | --- | --- |
+| Fixture, opened normally | 0 of 4 | 9 of 11 | 8 of 8 |
+| Plain AppKit app, 0.3 s after its window | 0 of 1 | 7 of 11 | 16 of 16 |
+| The same, 3 s after its window | | 6 of 8 | |
+| Hidden, then back | 7 of 18 | 4 of 7 | 10 of 10 |
+| Another app in front, then back | 4 of 8 | | 6 of 6 |
+| SwiftUI app | 0 of 1 | 1 of 1 | 3 of 3 |
+| Late window, slow launch, dialog, sheet, busy, minimized | 0 of 6 | 6 of 6 | 6 of 6 |
+
+Apps that should stay open did so in every try on all three: ⌘W before the first window, with another window left, and with the close refused. On both signed copies the fixture also passed `command-remains`, `tab-last`, `quit`, `remaining-window`, `cancel-close-escape`, `click` and `scroll`, and ⌘W after a direct start and after a switch.
+
+**Still missed:** an app that freezes while it closes its window. Up to 0.1 seconds it quit in 9 of 9 tries, at 0.15 in 2 of 3, at 0.2 in 1 of 3 and at 0.5 in 0 of 1. The app stays open.
+
+### Tests that stopped macOS from saving settings
+
+Every test that needed settings used to create a real suite and remove it. macOS keeps a folder open for each removed suite until it next saves: 10 more right after 10 removals, and none of them eleven seconds later. On December 22 a batch of runs removed 503 within a minute. The user's settings service reached its limit with 508 folders open. It stopped loading and saving settings for every app and didn't recover by itself, so a freshly opened mxlt-utils started with everything off. With the user's agreement the service was restarted. All 15 of the app's settings were back, and none of the 491 other settings files that could be compared had lost a key.
+
+The tests now keep settings in memory. A full check leaves no new files and no open folders, and the `guards` check refuses a real suite.
 
 ### Tests
 
-- 310 unit tests pass in Debug and Release, now in Swift 6 language mode.
+- 313 unit tests pass in Debug and Release, now in Swift 6 language mode. The one for a window that closes between two reads fails on the old order.
 - 36 deliberate faults in the new code, 24 of them in the ⌘W fix, each failed at least one test when tried alone in a scratch copy.
 - The first version of the ⌘W fix crashed the test process. Combine lets go of an observed app before it removes the observer, and macOS crashes when a running application is released in that state. `ForegroundReadiness` now owns both, and a test checks the order.
 - A separate ad hoc copy with its own bundle ID started, showed Settings and ran for a few seconds without a crash, first with every feature off, then with all on but no access. It filtered no input and ejected nothing.

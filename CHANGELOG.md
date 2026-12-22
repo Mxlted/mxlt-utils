@@ -4,7 +4,7 @@
 
 - Middle scrolling no longer sits between you and your pointer, keys and other clicks while you aren't using it. It reads them only while you hold the wheel, so it uses far less energy as you move the mouse.
 - Quit on Close and middle scrolling recover by themselves each time macOS briefly suspends monitoring, not just the first time. Repeated interruptions still stop monitoring and ask you to retry.
-- **⌘W** now quits an app you have just opened, or one you hid and brought back. Before, it only closed the window until you had clicked in it or switched apps. It also no longer misses now and then when a window closes very quickly.
+- **⌘W** now quits an app you have just opened. Before, it only closed the window until you had clicked in it or switched apps. It also no longer misses now and then after you hide an app and bring it back, or when a window closes very quickly.
 - Auto-eject installers checks Finder less often while no installer window is open, and keeps working if a system disk tool stops responding.
 
 ## 0.5.2
