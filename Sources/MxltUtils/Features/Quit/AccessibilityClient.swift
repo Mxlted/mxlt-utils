@@ -418,14 +418,18 @@ final class AccessibilityClient {
 
     /// An empty list alone cannot distinguish a fast closing window from a stale
     /// candidate. Only its already-installed destruction observer can fill that gap.
+    ///
+    /// The app is handling the same ⌘W, so its window can close between these two reads. Focus
+    /// comes first: a list read afterward is then either still complete or already empty, never
+    /// a window that is listed but no longer focused.
     func shortcutMatch(_ hit: Hit) -> ShortcutMatch {
         deadline = uptime() + 0.45
+        let focused = try? element(hit.appElement, kAXFocusedWindowAttribute)
         do {
             let current = try windows(hit.appElement)
             if current.isEmpty { return hit.initialWindows.count == 1 ? .missing : .invalid }
-            guard current.contains(where: { CFEqual($0, hit.window) }),
-                  let focused = try element(hit.appElement, kAXFocusedWindowAttribute),
-                  CFEqual(focused, hit.window) else { return .invalid }
+            guard let focused, CFEqual(focused, hit.window),
+                  current.contains(where: { CFEqual($0, hit.window) }) else { return .invalid }
             return .focused
         } catch { return .invalid }
     }

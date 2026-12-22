@@ -115,6 +115,46 @@ final class AccessibilityClientTests: XCTestCase {
         }
     }
 
+    /// The app reads while the same ⌘W is closing the window, so it can close before any read.
+    func testShortcutFollowsAWindowThatClosesBetweenReads() {
+        func match(closingAfter reads: Int, survivor: AXUIElement? = nil) -> AccessibilityClient.ShortcutMatch {
+            var count = 0
+            let client = AccessibilityClient(readAttribute: { _, attribute in
+                defer { count += 1 }
+                let open = count < reads
+                switch attribute as String {
+                case kAXWindowsAttribute:
+                    return (.success, ((open ? [self.target] : []) + [survivor].compactMap { $0 }) as NSArray)
+                case kAXFocusedWindowAttribute:
+                    let focused = open ? self.target : survivor
+                    return focused.map { (.success, $0) } ?? (.noValue, nil)
+                default: return (.failure, nil)
+                }
+            })
+            return client.shortcutMatch(hit(initialWindows: [target] + [survivor].compactMap { $0 }))
+        }
+        for reads in 0...2 {
+            XCTAssertTrue(match(closingAfter: reads).permitsConfirmation(observedDestruction: true), "closed after \(reads) reads")
+            XCTAssertEqual(match(closingAfter: reads).permitsConfirmation(observedDestruction: false), reads == 2,
+                           "closed after \(reads) reads, but nothing reported it")
+        }
+        // With another window left, only a look that saw nothing change may go on to the full check.
+        for reads in 0...1 {
+            XCTAssertFalse(match(closingAfter: reads, survivor: other).permitsConfirmation(observedDestruction: true))
+        }
+    }
+
+    func testShortcutNeedsFocusUnlessTheListIsEmpty() {
+        for error in [AXError.noValue, .attributeUnsupported, .cannotComplete, .failure] {
+            for (windows, expected) in [([target], false), ([], true)] {
+                let client = AccessibilityClient(readAttribute: { _, attribute in
+                    attribute as String == kAXWindowsAttribute ? (.success, windows as NSArray) : (error, nil)
+                })
+                XCTAssertEqual(client.shortcutMatch(hit()).permitsConfirmation(observedDestruction: true), expected)
+            }
+        }
+    }
+
     func testDuplicateWindowIdentitiesFailBeforeModalChecks() {
         XCTAssertFalse(snapshot([windowList([other, other])], initialWindows: [target, other]).isReliable)
     }
