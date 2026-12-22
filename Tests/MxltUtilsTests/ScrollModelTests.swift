@@ -6,7 +6,7 @@ final class ScrollModelTests: XCTestCase {
     private func makeDefaults() -> UserDefaults {
         let suite = "MxltUtilsScrollTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         return defaults
     }
 

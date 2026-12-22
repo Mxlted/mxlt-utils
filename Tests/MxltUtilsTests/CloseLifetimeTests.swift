@@ -63,7 +63,7 @@ final class CloseLifetimeTests: XCTestCase {
     private func model() -> QuitModel {
         let suite = "CloseLifetime.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let model = QuitModel(defaults: defaults, readAccessibility: { true }, readLoginStatus: { .notRegistered })
         model.enabled = true
         model.forceQuitEnabled = true

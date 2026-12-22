@@ -23,7 +23,7 @@ enum ReleaseResult: Sendable {
 /// mailbox is the sole cross-queue state. Never hold its lock across IPC or callbacks.
 final class CloseWorker: @unchecked Sendable {
     typealias Change = @MainActor @Sendable (CloseCancellationReason) -> Void
-    typealias Observe = (AccessibilityClient.Hit, Bool, @escaping Change) -> (any CloseObservation)?
+    typealias Observe = @Sendable (AccessibilityClient.Hit, Bool, @escaping Change) -> (any CloseObservation)?
     typealias Candidate = (hit: CloseProof, observation: any CloseObservation, processID: pid_t, bundleIdentifier: String?)
     typealias Decision = @MainActor @Sendable (CloseDecision, TimeInterval, Bool) -> Void
 
@@ -47,10 +47,10 @@ final class CloseWorker: @unchecked Sendable {
     private let mailbox = OSAllocatedUnfairLock(initialState: Mailbox())
     private let queue: DispatchQueue
     private let now: @Sendable () -> TimeInterval
-    private let candidateCapture: ((TimeInterval, pid_t) -> AccessibilityClient.Hit?)?
-    private let capture: ((Press) -> AccessibilityClient.Hit?)?
+    private let candidateCapture: (@Sendable (TimeInterval, pid_t) -> AccessibilityClient.Hit?)?
+    private let capture: (@Sendable (Press) -> AccessibilityClient.Hit?)?
     private let observe: Observe
-    private let makeClient: () -> AccessibilityClient
+    private let makeClient: @Sendable () -> AccessibilityClient
     private lazy var client = makeClient()
     private var candidate: (token: UInt64, hit: AccessibilityClient.Hit)?
     private var active: AccessibilityClient.Hit?
@@ -60,10 +60,10 @@ final class CloseWorker: @unchecked Sendable {
 
     init(queue: DispatchQueue = DispatchQueue(label: "com.mxlted.mxlt-utils.quit.accessibility", qos: .userInitiated),
          now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-         makeClient: (() -> AccessibilityClient)? = nil,
+         makeClient: (@Sendable () -> AccessibilityClient)? = nil,
          observe: @escaping Observe = { CloseWindowObservation(hit: $0, watchFocus: $1, onChange: $2) },
-         candidateCapture: ((TimeInterval, pid_t) -> AccessibilityClient.Hit?)? = nil,
-         capture: ((Press) -> AccessibilityClient.Hit?)? = nil) {
+         candidateCapture: (@Sendable (TimeInterval, pid_t) -> AccessibilityClient.Hit?)? = nil,
+         capture: (@Sendable (Press) -> AccessibilityClient.Hit?)? = nil) {
         self.queue = queue
         self.now = now
         self.makeClient = makeClient ?? { AccessibilityClient(uptime: now) }

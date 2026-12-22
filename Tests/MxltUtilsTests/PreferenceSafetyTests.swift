@@ -5,7 +5,7 @@ final class PreferenceSafetyTests: XCTestCase {
     private func profile() -> UserDefaults {
         let suite = "PreferenceSafety.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         return defaults
     }
 

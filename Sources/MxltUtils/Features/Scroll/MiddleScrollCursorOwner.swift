@@ -8,8 +8,9 @@ enum MiddleScrollCursorOwner {
         guard owner > 1 else { return false }
         // PROC_PIDPATHINFO_MAXSIZE is 4 * MAXPATHLEN; Swift cannot import its macro.
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        guard proc_pidpath(owner, &buffer, UInt32(buffer.count)) > 0 else { return false }
-        let path = String(cString: buffer)
+        let length = proc_pidpath(owner, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return false }
+        let path = String(decoding: buffer.prefix(Int(length)).map(UInt8.init(bitPattern:)), as: UTF8.self)
         return path == "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
             || path == "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer"
     }

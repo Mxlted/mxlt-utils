@@ -1,5 +1,5 @@
 import AppKit
-import ApplicationServices
+@preconcurrency import ApplicationServices // kAXTrustedCheckOptionPrompt is a C global.
 import ServiceManagement
 
 /// Native permission operations are separate from saved feature preferences.
