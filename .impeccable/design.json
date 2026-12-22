@@ -1,0 +1,455 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-22T21:10:03Z",
+  "title": "Design System: mxlt-utils",
+  "extensions": {
+    "colorMeta": {
+      "copper": {
+        "role": "primary",
+        "displayName": "Copper",
+        "canonical": "#DC5924",
+        "tonalRamp": [
+          "#1B0300",
+          "#441200",
+          "#722503",
+          "#A53800",
+          "#D4541E",
+          "#F57E54",
+          "#FEB59B",
+          "#FFE9E2"
+        ]
+      },
+      "copper-dark": {
+        "role": "primary",
+        "displayName": "Copper (dark)",
+        "canonical": "#F58349",
+        "tonalRamp": [
+          "#190500",
+          "#401601",
+          "#6D2B00",
+          "#9D4103",
+          "#CB5E20",
+          "#EB8655",
+          "#FEB694",
+          "#FFE9E0"
+        ]
+      },
+      "copper-text": {
+        "role": "primary",
+        "displayName": "Copper Text",
+        "canonical": "#A03E12",
+        "tonalRamp": [
+          "#1A0400",
+          "#441300",
+          "#712602",
+          "#9F3F14",
+          "#C6613A",
+          "#E78966",
+          "#FFB59A",
+          "#FFE9E2"
+        ]
+      },
+      "copper-text-dark": {
+        "role": "primary",
+        "displayName": "Copper Text (dark)",
+        "canonical": "#FFA574",
+        "tonalRamp": [
+          "#180500",
+          "#3F1801",
+          "#6B2D01",
+          "#974712",
+          "#BC6939",
+          "#DD8F65",
+          "#F8B997",
+          "#FFEADF"
+        ]
+      },
+      "copper-fill": {
+        "role": "primary",
+        "displayName": "Copper Fill",
+        "canonical": "#B24A1A",
+        "tonalRamp": [
+          "#1A0400",
+          "#431300",
+          "#712702",
+          "#A23C05",
+          "#C85F33",
+          "#E98761",
+          "#FEB599",
+          "#FFE9E1"
+        ]
+      },
+      "positive": {
+        "role": "secondary",
+        "displayName": "Verdigris",
+        "canonical": "#217054",
+        "tonalRamp": [
+          "#000F08",
+          "#012D1E",
+          "#014F38",
+          "#247155",
+          "#499376",
+          "#74B599",
+          "#A4D6C0",
+          "#DAF7E9"
+        ]
+      },
+      "positive-dark": {
+        "role": "secondary",
+        "displayName": "Verdigris (dark)",
+        "canonical": "#7BD9AD",
+        "tonalRamp": [
+          "#000F07",
+          "#012D1D",
+          "#024F35",
+          "#06734F",
+          "#37966E",
+          "#67B892",
+          "#9CD9BA",
+          "#D5F8E6"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#F5F3F0",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#262523",
+          "#434240",
+          "#63615E",
+          "#84827F",
+          "#A6A5A2",
+          "#CAC9C7",
+          "#EFEEED"
+        ]
+      },
+      "paper-dark": {
+        "role": "neutral",
+        "displayName": "Paper (dark)",
+        "canonical": "#201F1E",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#262524",
+          "#434241",
+          "#626160",
+          "#838281",
+          "#A6A5A3",
+          "#CAC9C8",
+          "#EFEEEE"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "canonical": "#FFFEFD",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#252524",
+          "#424241",
+          "#626160",
+          "#838281",
+          "#A6A5A4",
+          "#C9C9C8",
+          "#EFEEEE"
+        ]
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Surface (dark)",
+        "canonical": "#2D2C2B",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#262524",
+          "#434241",
+          "#626160",
+          "#838281",
+          "#A6A5A4",
+          "#CAC9C8",
+          "#EFEEEE"
+        ]
+      },
+      "fine-line": {
+        "role": "neutral",
+        "displayName": "Fine Line",
+        "canonical": "#E3DFDA",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#272522",
+          "#44413E",
+          "#64615C",
+          "#85827D",
+          "#A8A4A0",
+          "#CBC9C5",
+          "#F0EEEC"
+        ]
+      },
+      "fine-line-dark": {
+        "role": "neutral",
+        "displayName": "Fine Line (dark)",
+        "canonical": "#44413F",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#262523",
+          "#444140",
+          "#64605E",
+          "#85817F",
+          "#A7A4A2",
+          "#CBC8C7",
+          "#F0EEED"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#1F1D1C",
+        "tonalRamp": [
+          "#0C0B0B",
+          "#262524",
+          "#434140",
+          "#63615F",
+          "#848280",
+          "#A7A4A3",
+          "#CAC9C8",
+          "#EFEEED"
+        ]
+      },
+      "ink-dark": {
+        "role": "neutral",
+        "displayName": "Ink (dark)",
+        "canonical": "#F3EFEB",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#272523",
+          "#44413F",
+          "#64615D",
+          "#85827E",
+          "#A8A4A1",
+          "#CBC8C6",
+          "#F0EEEC"
+        ]
+      },
+      "detail": {
+        "role": "neutral",
+        "displayName": "Detail",
+        "canonical": "#68635F",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#272422",
+          "#45413E",
+          "#65605C",
+          "#86817D",
+          "#A9A4A0",
+          "#CCC8C5",
+          "#F0EEEC"
+        ]
+      },
+      "detail-dark": {
+        "role": "neutral",
+        "displayName": "Detail (dark)",
+        "canonical": "#BDB8B3",
+        "tonalRamp": [
+          "#0C0B0A",
+          "#272422",
+          "#45413E",
+          "#65605C",
+          "#86817D",
+          "#A8A4A0",
+          "#CCC8C5",
+          "#F0EEEC"
+        ]
+      },
+      "on-copper-fill": {
+        "role": "neutral",
+        "displayName": "On Copper Fill",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "#0B0B0B",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#A5A5A5",
+          "#C9C9C9",
+          "#EEEEEE"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Title",
+        "purpose": "The feature name at the top of a pane."
+      },
+      "feature-title": {
+        "displayName": "Feature title",
+        "purpose": "Feature names in General."
+      },
+      "title-small": {
+        "displayName": "Small title",
+        "purpose": "The scroll preview and the empty Activity pane."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Descriptions, app names and Activity messages."
+      },
+      "row-title": {
+        "displayName": "Row title",
+        "purpose": "The name of a setting."
+      },
+      "callout": {
+        "displayName": "Callout",
+        "purpose": "Details, footnotes, the toolbar and the status bar."
+      }
+    },
+    "shadows": [
+      {
+        "name": "group",
+        "value": "0 1px 2px rgba(0,0,0,0.035)",
+        "purpose": "Settings groups."
+      },
+      {
+        "name": "medallion",
+        "value": "0 2px 3px rgba(0,0,0,0.06)",
+        "purpose": "The round symbol in the empty Activity pane."
+      }
+    ],
+    "motion": [
+      {
+        "name": "toolbar-selection",
+        "value": "SwiftUI .snappy(duration: 0.22)",
+        "purpose": "Slides the selected background between panes. Off with Reduce Motion."
+      }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Prominent Button",
+      "kind": "button",
+      "refersTo": "button-prominent",
+      "description": "The one main action, such as Allow access. Web approximation of a native control.",
+      "html": "<button class=\"ds-prominent\">Allow access…</button>",
+      "css": ".ds-prominent{font-family:-apple-system,system-ui,sans-serif;font-size:13px;font-weight:500;color:#FFF;background:#B24A1A;border:0;border-radius:6px;padding:4px 12px}.ds-prominent:hover{filter:brightness(1.05)}.ds-prominent:active{filter:brightness(.9)}.ds-prominent:focus-visible{outline:3px solid light-dark(#DC5924,#F58349);outline-offset:2px}"
+    },
+    {
+      "name": "Standard Button",
+      "kind": "button",
+      "refersTo": "button-standard",
+      "description": "Secondary actions, such as Pause all features. Web approximation of a native control.",
+      "html": "<button class=\"ds-standard\">Pause all features</button>",
+      "css": ".ds-standard{color-scheme:light dark;font-family:-apple-system,system-ui,sans-serif;font-size:12px;font-weight:500;color:light-dark(#A03E12,#FFA574);background:light-dark(#0000000A,#FFFFFF0F);border:0;border-radius:6px;padding:5px 12px}.ds-standard:hover{background:light-dark(#00000012,#FFFFFF1A)}.ds-standard:active{background:light-dark(#0000001F,#FFFFFF29)}.ds-standard:focus-visible{outline:3px solid light-dark(#DC5924,#F58349);outline-offset:2px}"
+    },
+    {
+      "name": "Toolbar Tab",
+      "kind": "nav",
+      "refersTo": "toolbar-tab-selected",
+      "description": "A Settings pane in its selected state. Web approximation of a native control.",
+      "html": "<button class=\"ds-tab\" aria-current=\"page\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" aria-hidden=\"true\"><rect x=\"4.5\" y=\"1.5\" width=\"11\" height=\"17\" rx=\"5.5\" fill=\"currentColor\"/><path d=\"M10 5v3\" stroke=\"light-dark(#FFFEFD,#2D2C2B)\" stroke-width=\"1.6\" stroke-linecap=\"round\"/></svg><span>Middle scrolling</span></button>",
+      "css": ".ds-tab{color-scheme:light dark;font-family:-apple-system,system-ui,sans-serif;font-size:12px;font-weight:500;width:124px;height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;color:light-dark(#A03E12,#FFA574);background:light-dark(#FFFEFD,#2D2C2B);border:1px solid light-dark(#E3DFDA,#44413F);border-radius:16px}.ds-tab:hover{filter:brightness(1.02)}.ds-tab:active{filter:brightness(.96)}.ds-tab:focus-visible{outline:3px solid light-dark(#DC5924,#F58349);outline-offset:2px}"
+    },
+    {
+      "name": "Switch Row",
+      "kind": "input",
+      "refersTo": "switch-row",
+      "description": "One setting inside a bordered group. Web approximation of a native control.",
+      "html": "<label class=\"ds-row\"><span class=\"ds-row-text\"><b>Smooth scrolling</b><small>Ease into speed changes. Returning to the center stops immediately.</small></span><input class=\"ds-switch\" type=\"checkbox\" role=\"switch\" checked></label>",
+      "css": ".ds-row{color-scheme:light dark;font-family:-apple-system,system-ui,sans-serif;display:flex;align-items:center;gap:16px;padding:12px 16px;color:light-dark(#000000D9,#FFFFFFD9);background:light-dark(#FFFEFD,#2D2C2B);border:1px solid light-dark(#E3DFDA,#44413F);border-radius:16px;box-shadow:0 1px 2px rgb(0 0 0/.035)}.ds-row-text{flex:1;display:grid;gap:3px}.ds-row b{font-size:13px;font-weight:500}.ds-row small{font-size:12px;color:light-dark(#68635F,#BDB8B3)}.ds-switch{color-scheme:light dark;appearance:none;flex:none;width:54px;height:24px;margin:0;border-radius:12px;background:light-dark(#DDDBD8,#444);position:relative;cursor:default}.ds-switch::after{content:'';position:absolute;left:2px;top:2px;width:32px;height:20px;border-radius:10px;background:#fff;transition:left .2s}.ds-switch:checked{background:light-dark(#DC5924,#F58349)}.ds-switch:checked::after{left:20px}.ds-switch:hover{filter:brightness(1.03)}.ds-switch:active{filter:brightness(.95)}.ds-switch:focus-visible{outline:3px solid light-dark(#DC5924,#F58349);outline-offset:2px}"
+    },
+    {
+      "name": "Slider Row",
+      "kind": "input",
+      "refersTo": "settings-group",
+      "description": "A value that changes as it is dragged. Web approximation of a native control.",
+      "html": "<label class=\"ds-slide\"><b>Scroll speed</b><input class=\"ds-range\" type=\"range\" min=\"0\" max=\"100\" value=\"10\"><output>1.0×</output></label>",
+      "css": ".ds-slide{color-scheme:light dark;font-family:-apple-system,system-ui,sans-serif;display:flex;align-items:center;gap:14px;padding:12px 16px;font-size:13px;color:light-dark(#000000D9,#FFFFFFD9);background:light-dark(#FFFEFD,#2D2C2B);border:1px solid light-dark(#E3DFDA,#44413F);border-radius:16px}.ds-slide b{width:120px;font-weight:500}.ds-range{flex:1;min-width:80px;accent-color:light-dark(#DC5924,#F58349)}.ds-range:hover{filter:brightness(1.03)}.ds-range:active{filter:brightness(.95)}.ds-slide output{width:50px;text-align:right;color:light-dark(#68635F,#BDB8B3);font-variant-numeric:tabular-nums}.ds-range:focus-visible{outline:3px solid light-dark(#DC5924,#F58349);outline-offset:2px}"
+    },
+    {
+      "name": "Status Bar",
+      "kind": "custom",
+      "refersTo": "status-bar",
+      "description": "Always visible at the bottom of Settings. Web approximation of a native control.",
+      "html": "<div class=\"ds-status\"><span>Choose a feature to begin</span><button class=\"ds-status-btn\">Pause all features</button></div>",
+      "css": ".ds-status{color-scheme:light dark;font-family:-apple-system,system-ui,sans-serif;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:50px;padding:0 24px;font-size:12px;font-weight:500;color:light-dark(#68635F,#BDB8B3);background:light-dark(#F5F3F0,#201F1E);border-top:1px solid light-dark(#E3DFDA,#44413F)}.ds-status-btn{font:inherit;color:light-dark(#A03E12,#FFA574);background:light-dark(#0000000A,#FFFFFF0F);border:0;border-radius:6px;padding:5px 12px}.ds-status-btn:hover{background:light-dark(#00000012,#FFFFFF1A)}.ds-status-btn:active{background:light-dark(#0000001F,#FFFFFF29)}.ds-status-btn:focus-visible{outline:3px solid light-dark(#DC5924,#F58349);outline-offset:2px}"
+    },
+    {
+      "name": "Scroll Indicator",
+      "kind": "custom",
+      "description": "Marks where the wheel was pressed, over any app.",
+      "html": "<svg class=\"ds-indicator\" viewBox=\"0 0 28 28\" role=\"img\" aria-label=\"Scroll starting point\"><circle cx=\"14\" cy=\"14\" r=\"13\" fill=\"#1F1F1F\" fill-opacity=\".94\" stroke=\"#FFF\" stroke-width=\"1.25\"/><path d=\"M20 11.5 22.5 14 20 16.5M8 11.5 5.5 14 8 16.5M11.5 8 14 5.5 16.5 8M11.5 20 14 22.5 16.5 20\" fill=\"none\" stroke=\"#FFF\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"14\" cy=\"14\" r=\"2.5\" fill=\"#FF9147\"/></svg>",
+      "css": ".ds-indicator{width:28px;height:28px;display:block;pointer-events:none}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Copper Fitting",
+    "overview": "mxlt-utils should look like a small, well-made part installed in a Mac. It fits what surrounds it: system type, system controls, a native menu and a normal window. The craft shows in the fit and in one warm material.\n\nThat material is copper, and it sits where a hand would go: switches, sliders, the selected pane, a button, a warning that needs an answer. Everything else is warm paper or graphite and stays quiet, so a glance finds what can be changed.\n\nIt must never look like a web app in a window. Custom buttons, card grids and controls that don't behave like a Mac's are out.",
+    "keyCharacteristics": [
+      "Native SwiftUI and AppKit controls, tinted rather than redrawn",
+      "Warm neutrals in light and dark, never pure gray backgrounds",
+      "One accent, copper, tuned separately for shapes, text and fills",
+      "Bordered groups of rows with hairline separators",
+      "Flat artwork: fine outlines over one copper shape"
+    ],
+    "rules": [
+      {
+        "name": "The Three Coppers Rule",
+        "body": "Use Copper for shapes, Copper Text for words and Copper Fill behind white. They are not interchangeable.",
+        "section": "colors"
+      },
+      {
+        "name": "The Where You Touch Rule",
+        "body": "Copper marks something to use, something selected or something that needs an answer. Illustrations are the one exception: each has a Copper block behind its outline. Copper never decorates anything else.",
+        "section": "colors"
+      },
+      {
+        "name": "The Red Means Loss Rule",
+        "body": "In controls, red is only for force quit, which can lose unsaved work. Warnings that lose nothing use Copper Text and a symbol.",
+        "section": "colors"
+      },
+      {
+        "name": "The Contrast Swap Rule",
+        "body": "With Increase Contrast on, Copper Text, Verdigris and Detail become the system label color, and Fine Line becomes the secondary label color. A new text or line color needs the same swap.",
+        "section": "colors"
+      },
+      {
+        "name": "The System Type Rule",
+        "body": "Use SwiftUI text styles for words. Fixed sizes are for symbols, artwork and the 16-point feature titles.",
+        "section": "typography"
+      },
+      {
+        "name": "The Steady Numbers Rule",
+        "body": "Values that change in place, such as speed, distance, counts and times, use monospaced digits.",
+        "section": "typography"
+      },
+      {
+        "name": "The Native Glass Rule",
+        "body": "The selected pane uses macOS 26's own glass effect. With Reduce Transparency, Increase Contrast or an older macOS, it becomes Surface with a Fine Line border. The status bar uses the system bar material. No other pane or group is translucent.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do start with the native control and tint it.",
+      "Do use Copper Text for words, and Copper only for shapes.",
+      "Do say every status in words, with a symbol where there's room. Color alone is never enough.",
+      "Do check light, dark, Increase Contrast, Reduce Transparency and Reduce Motion for every change.",
+      "Do put new settings in rows inside a bordered group, with the control on the right.",
+      "Do draw new illustrations as one Ink outline over one Copper shape."
+    ],
+    "donts": [
+      "Don't make it look like a web app in a window, with custom buttons, card grids or controls that don't behave like a Mac's.",
+      "Don't put white text on Copper. Use Copper Fill.",
+      "Don't use red for anything except losing work.",
+      "Don't add a second accent. Verdigris means allowed or running and nothing else.",
+      "Don't use gradients, highlights, blurred shadows or SF Symbols in Settings illustrations.",
+      "Don't add glass or translucency beyond the selected pane and the status bar."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "33c0796b6d6124da867fd48c32621c72985701b3d9224fca54f13514ae61143d"
+  }
+}

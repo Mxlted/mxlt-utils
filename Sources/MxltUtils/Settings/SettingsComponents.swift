@@ -22,6 +22,8 @@ extension Color {
     // White text on selected segments and default actions needs a darker fill.
     static let copperFill = Color(red: 0.70, green: 0.29, blue: 0.10)
     static let copperText = adaptive(0xA03E12, 0xFFA574, contrast: .labelColor)
+    /// Outlines in the illustrations. Opaque, so lines can cross without showing the overlap.
+    static let ink = adaptive(0x1F1D1C, 0xF3EFEB)
     static let positive = adaptive(0x217054, 0x7BD9AD, contrast: .labelColor)
 }
 
