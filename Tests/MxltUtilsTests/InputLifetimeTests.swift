@@ -56,9 +56,7 @@ final class InputLifetimeTests: XCTestCase {
     func testIdleCallbacksDoNoCancellationWork() async {
         let gate = InputTapPermissionWatchdog(readPermission: { true }, detach: {}, onRevoked: {})
         let service = MiddleScrollService(gate: gate, eligible: [], post: { _, _ in XCTFail() })
-        let suite = "Idle.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let monitor = CloseMonitor(model: QuitModel(defaults: defaults, readAccessibility: { false }))
         let down = event(.otherMouseDown)
         for _ in 0..<25 { XCTAssertNil(monitor.beginInterceptedMiddleClick(down)) }
@@ -229,9 +227,7 @@ final class InputLifetimeTests: XCTestCase {
     func testPairedClickCanSurviveFivePointDriftWithoutAuthorizingClose() async {
         let state = Scenario()
         let service = state.service()
-        let suite = "Bridge.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let quit = QuitModel(defaults: defaults, readAccessibility: { true })
         quit.enabled = true
         quit.setMonitoringState(.running)
@@ -270,9 +266,7 @@ final class InputLifetimeTests: XCTestCase {
     @MainActor
     func testOnlySuccessfulMiddleReplayAndStableLastTabCanRequestOneGracefulQuit() async {
         for allowReplay in [false, true] {
-            let suite = "MiddleBridge.\(UUID())"
-            let defaults = UserDefaults(suiteName: suite)!
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let defaults = MemoryDefaults()
             let model = QuitModel(defaults: defaults, readAccessibility: { true }, readLoginStatus: { .notRegistered })
             model.enabled = true
             model.forceQuitEnabled = true

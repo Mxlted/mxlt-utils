@@ -2,12 +2,7 @@ import XCTest
 @testable import MxltUtils
 
 final class PreferenceSafetyTests: XCTestCase {
-    private func profile() -> UserDefaults {
-        let suite = "PreferenceSafety.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
-        return defaults
-    }
+    private func profile() -> UserDefaults { MemoryDefaults() }
 
     @MainActor
     func testOnlyStoredBooleansEnableFeaturesAndDestructiveChoices() async {

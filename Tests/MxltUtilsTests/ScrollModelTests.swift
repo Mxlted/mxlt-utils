@@ -3,12 +3,7 @@ import MxltCore
 @testable import MxltUtils
 
 final class ScrollModelTests: XCTestCase {
-    private func makeDefaults() -> UserDefaults {
-        let suite = "MxltUtilsScrollTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
-        return defaults
-    }
+    private func makeDefaults() -> UserDefaults { MemoryDefaults() }
 
     @MainActor
     func testNewProfileIsOptInWithSensibleSettings() async {

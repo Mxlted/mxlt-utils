@@ -168,9 +168,7 @@ final class InstallerMonitorTests: XCTestCase, @unchecked Sendable {
 
     @MainActor
     func testConsentPauseAndRecoveryAreIndependentOfInputMonitoring() async throws {
-        let name = "InstallerMonitoring.\(UUID())"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = MemoryDefaults()
         defaults.set("true", forKey: "eject.enabled")
         let quit = QuitModel(defaults: defaults, readAccessibility: { false }, readLoginStatus: { .notRegistered })
         let model = UtilityModel(defaults: defaults, quit: quit, ejectChecks: checks)

@@ -150,12 +150,7 @@ final class CloseShortcutTargetTests: XCTestCase {
     }
 
     @MainActor
-    private func desk() -> Desk {
-        let suite = "CloseShortcut.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
-        return Desk(defaults: defaults)
-    }
+    private func desk() -> Desk { Desk(defaults: MemoryDefaults()) }
 
     @MainActor
     func testCommandWQuitsAnAppThatAlreadyHasItsWindow() async {

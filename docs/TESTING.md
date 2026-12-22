@@ -43,6 +43,7 @@ It compares the app's CPU time with the system's input counters. It reads no eve
 - **Input:** in-memory events, controllable clocks and queues, and recorders in place of posting and quitting. One case follows a middle click through both features to exactly one graceful quit. Force quit is only ever tested against a recorder.
 - **Recovery:** damaged preferences, pause, sleep, overlapping sessions, held-button cleanup, shutdown, lost permission, tap timeouts.
 - **Installers:** temporary folders with simulated disk and Finder operations. No test ejects a real volume.
+- **Settings:** kept in memory by `MemoryDefaults`. A real `UserDefaults` suite leaves a file in the user's Library, and about 500 of them removed within seconds stop macOS from saving any app's settings. The `guards` check refuses one.
 - **Windows:** unshown AppKit windows on every attached display, both appearances and every pane size.
 
 They don't prove that macOS delivers events in the expected order, that a signed build works, or how a mouse feels.

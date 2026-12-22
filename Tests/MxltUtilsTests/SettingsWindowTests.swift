@@ -53,8 +53,7 @@ final class SettingsWindowTests: XCTestCase {
             previous.saveFrame(usingName: name)
             AppDelegate.restoreSettingsFrame(of: next, name: name)
             XCTAssertEqual(next.frame, frame)
-            let defaults = UserDefaults(suiteName: name)!
-            defer { defaults.removePersistentDomain(forName: name) }
+            let defaults = MemoryDefaults()
             AppDelegate.saveSettingsFrame(of: next, name: name, defaults: defaults)
             next.center()
             AppDelegate.restoreSettingsFrame(of: next, name: name, defaults: defaults)
@@ -89,9 +88,7 @@ final class SettingsWindowTests: XCTestCase {
 
     func testFirstOpenAndMinimumSizesSurviveAllPaneShortcuts() throws {
         _ = NSApplication.shared
-        let name = "SettingsLayout-\(UUID())"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = MemoryDefaults()
         let quit = QuitModel(defaults: defaults, readAccessibility: { false }, readLoginStatus: { .notRegistered })
         let model = UtilityModel(defaults: defaults, quit: quit)
         model.start()
@@ -119,9 +116,7 @@ final class SettingsWindowTests: XCTestCase {
 
     func testRecoveryLinksFollowTheAffectedFeature() throws {
         for key in ["quit.excludedApplications", "scroll.exclusions"] {
-            let name = "SettingsRecovery-\(UUID())"
-            let defaults = UserDefaults(suiteName: name)!
-            defer { defaults.removePersistentDomain(forName: name) }
+            let defaults = MemoryDefaults()
             defaults.set(Data([0xff]), forKey: key)
             let quit = QuitModel(defaults: defaults, readAccessibility: { false }, readLoginStatus: { .notRegistered })
             let model = UtilityModel(defaults: defaults, quit: quit)
@@ -143,9 +138,7 @@ final class SettingsWindowTests: XCTestCase {
 
     func testAllPanesAtMinimumSizeInBothAppearances() throws {
         _ = NSApplication.shared
-        let suite = "TestSettings.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let quit = QuitModel(defaults: defaults, readAccessibility: { false }, readLoginStatus: { .notRegistered })
         let model = UtilityModel(defaults: defaults, quit: quit)
         quit.enabled = true

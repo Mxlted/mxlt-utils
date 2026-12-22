@@ -26,7 +26,11 @@ check_scripts() {
   done
 }
 
-check_guards() { ./scripts/test-build-guards.sh; }
+check_guards() {
+  # Tests that use real settings files can stop macOS from saving any app's settings.
+  if grep -rn 'UserDefaults(suiteName' Tests; then echo "FAIL: use MemoryDefaults in tests"; return 1; fi
+  ./scripts/test-build-guards.sh
+}
 
 check_bundles() {
   mkdir -p build

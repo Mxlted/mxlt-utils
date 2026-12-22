@@ -10,9 +10,7 @@ final class QuitModelTests: XCTestCase {
         readAccessibility: @escaping () -> Bool = { true },
         readLoginStatus: @escaping () -> SMAppService.Status = { .notRegistered }
     ) -> QuitModel {
-        let suite = "MxltUtilsTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let model = QuitModel(defaults: defaults, readAccessibility: readAccessibility, readLoginStatus: readLoginStatus)
         model.enabled = true
         return model
@@ -123,9 +121,7 @@ final class QuitModelTests: XCTestCase {
 
     @MainActor
     func testAdditionalCloseMethodsPersistAndInvalidatePendingDecisions() async {
-        let suite = "MxltUtilsTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let model = QuitModel(defaults: defaults, readAccessibility: { true }, readLoginStatus: { .notRegistered })
         XCTAssertTrue(model.additionalCloseMethods)
         var changes = 0
@@ -141,9 +137,7 @@ final class QuitModelTests: XCTestCase {
 
     @MainActor
     func testNewFeatureIsOptInAndDoesNotReadLegacyCallQuitsPreferenceKeys() async {
-        let suite = "MxltUtilsTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         // Even if old keys were copied into this suite, this is an independent feature domain.
         defaults.set(true, forKey: "enabled")
         defaults.set(true, forKey: "forceQuitEnabled")
@@ -160,9 +154,7 @@ final class QuitModelTests: XCTestCase {
 
     @MainActor
     func testSuspensionInvalidatesWorkWithoutChangingPersistedFeatureChoice() async {
-        let suite = "MxltUtilsTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let model = QuitModel(defaults: defaults, readAccessibility: { true }, readLoginStatus: { .notRegistered })
         model.enabled = true
         var changes = 0

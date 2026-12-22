@@ -19,9 +19,7 @@ final class AppExceptionTests: XCTestCase {
 
     @MainActor
     func testMenuAdditionsPersistIndependentlyAndMatchExistingPickerEntries() async {
-        let suite = "MxltUtilsMenuTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         func makeQuit() -> QuitModel {
             QuitModel(defaults: defaults, readAccessibility: { false }, readLoginStatus: { .notRegistered })
         }
@@ -49,9 +47,7 @@ final class AppExceptionTests: XCTestCase {
 
     @MainActor
     func testMenuCanRemoveAndRestoreExistingExceptionsByBundleID() {
-        let suite = "MxltUtilsMenuTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         func makeQuit() -> QuitModel {
             QuitModel(defaults: defaults, readAccessibility: { false }, readLoginStatus: { .notRegistered })
         }

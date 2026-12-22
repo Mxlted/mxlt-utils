@@ -57,9 +57,7 @@ final class UtilityModelTests: XCTestCase {
     @MainActor
     private func makeModel(_ service: TestScrollService, monitor: TestQuitService? = nil, trusted: @escaping () -> Bool = { true },
                            foreground: AnyPublisher<NSRunningApplication?, Never>? = nil) -> UtilityModel {
-        let suite = "MxltUtilsCoordinatorTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let quit = QuitModel(defaults: defaults, readAccessibility: trusted, readLoginStatus: { .notRegistered })
         let monitor = monitor ?? TestQuitService()
         monitor.model = quit
@@ -68,9 +66,7 @@ final class UtilityModelTests: XCTestCase {
 
     @MainActor
     func testSettledForegroundChangesRefreshOnlyAnActiveShortcutMonitor() async {
-        let suite = "DelayedFocus.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = MemoryDefaults()
         let quit = QuitModel(defaults: defaults, readAccessibility: { true }, readLoginStatus: { .notRegistered })
         let monitor = TestQuitService()
         monitor.model = quit
