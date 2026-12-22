@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.3
 
 - Middle scrolling no longer sits between you and your pointer, keys and other clicks while you aren't using it. It reads them only while you hold the wheel, so it uses far less energy as you move the mouse.
 - Quit on Close and middle scrolling recover by themselves each time macOS briefly suspends monitoring, not just the first time. Repeated interruptions still stop monitoring and ask you to retry.

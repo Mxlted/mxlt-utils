@@ -2,9 +2,9 @@
 
 What was actually run for each version, newest first. Results apply to the build that was tested and don't validate a newer one. [Testing](TESTING.md) has the current procedures and known limits.
 
-## Unreleased, after 0.5.2
+## 0.5.3 ⌘W and idle input
 
-December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read-only measurements and four runs of signed previews: 15 minutes hands off, nine in use, then two for the ⌘W fixes with real keys. Pausing during a scroll, access revoked while running and recovery from a real timeout have not been tried in the running app.
+December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read-only measurements and four runs of signed previews: 15 minutes hands off, nine in use, then two for the ⌘W fixes with real keys. The last preview had the same code as 0.5.3, and the scrolling code is the same in all four. Pausing during a scroll, access revoked while running and recovery from a real timeout have not been tried in the running app.
 
 ### Idle input cost
 
@@ -15,7 +15,7 @@ December 2026, on an Apple M6 with macOS 27.3.1 and Xcode 27.2. Unit tests, read
 | Hands off, 27 s | 1.3 ms a second | 5.1 wakeups a second |
 | Pointer moving, 24 s | 44.9 ms a second | 488 moves a second, 89 µs each |
 
-An earlier run gave 107 µs a move. Quit on Close doesn't subscribe to pointer moves, so all of this came from the scrolling filter, which ignored every one of them. The next version stops subscribing to them while idle, and its CPU use no longer rises with movement. The numbers are under **Signed preview, in use**.
+An earlier run gave 107 µs a move. Quit on Close doesn't subscribe to pointer moves, so all of this came from the scrolling filter, which ignored every one of them. 0.5.3 stops subscribing to them while idle, and its CPU use no longer rises with movement. The numbers are under **Signed preview, in use**.
 
 ### Signed preview, hands off
 
@@ -115,6 +115,7 @@ The tests now keep settings in memory. A full check leaves no new files and no o
 ### Tests
 
 - 313 unit tests pass in Debug and Release, now in Swift 6 language mode. The one for a window that closes between two reads fails on the old order.
+- The same tests also passed in both builds on GitHub, on macOS 15 with Xcode 16.4 (Swift 6.1.2).
 - 36 deliberate faults in the new code, 24 of them in the ⌘W fix, each failed at least one test when tried alone in a scratch copy.
 - The first version of the ⌘W fix crashed the test process. Combine lets go of an observed app before it removes the observer, and macOS crashes when a running application is released in that state. `ForegroundReadiness` now owns both, and a test checks the order.
 - A separate ad hoc copy with its own bundle ID started, showed Settings and ran for a few seconds without a crash, first with every feature off, then with all on but no access. It filtered no input and ejected nothing.

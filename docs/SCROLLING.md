@@ -37,7 +37,7 @@ The feature uses two filtering taps at the annotated session location. Every eve
 | Button | Other-button down, up and drag | While middle scrolling is on |
 | Held | Mouse move, key down, modifier change, left and right down | From a captured press until its scroll or pending click is finished |
 
-Until version 0.5.2 a single tap covered all eight types all the time. Idle handling ignored seven of them, yet each pointer move still cost a round trip through the app. See the [measurements](TEST-RESULTS.md#idle-input-cost). A stall or a revoked permission could also hold up ordinary clicks and typing. Now only other-button events are exposed while idle.
+Up to version 0.5.2, a single tap covered all eight types all the time. Idle handling ignored seven of them, yet each pointer move still cost a round trip through the app. See the [measurements](TEST-RESULTS.md#idle-input-cost). A stall or a revoked permission could also hold up ordinary clicks and typing. Now only other-button events are exposed while idle.
 
 The button tap keeps the release and the drag, not just the press. A click or scroll therefore never depends on how quickly the held tap comes on. The held tap adds what only matters mid-gesture: Escape, other input that cancels, and pointer moves that WindowServer reports without a button. It comes on before the press is suppressed. If macOS refuses, the press passes through untouched and monitoring reports a failure. It goes off on a later main-queue turn, never inside its own callback.
 
